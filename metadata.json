@@ -1,0 +1,6 @@
+{
+  "name": "Guwahati Rider",
+  "description": "Explore. Drive. Experience Guwahati. A realistic open-world 3D driving simulator built on real OpenStreetMap roads from Beltola Chariali through Survey, Last Gate, Dispur, Ganeshguri, Six Mile, and GS Road.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
