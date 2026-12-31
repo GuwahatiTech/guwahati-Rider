@@ -104,6 +104,15 @@ export const LANDMARK_EXCLUSION_ZONES: OrientedRectZone[] = [
     halfL: 1020,
     angle: AIRPORT_RUNWAY_ANGLE,
   },
+  {
+    id: 'fancy-bazaar-ghat-excl',
+    label: 'Fancy Bazaar / Kachari Ghat Riverfront',
+    cx: -5246,
+    cz: -5920,
+    halfW: 60,
+    halfL: 95,
+    angle: 0,
+  },
 ];
 
 /** Point-in-oriented-rect test (with optional padding margin) */
@@ -398,7 +407,68 @@ export function buildExtendedGuwahatiDataset(base: GuwahatiOsmDataset): Extended
   addRoad('LGBI Airport Parking Loop', 'service', 0, 8.0, [aptS, aptParkS, aptPark, aptParkN, aptN]);
 
   // =========================================================================
-  // 5. REGISTER NEW SEARCHABLE REAL-WORLD LANDMARKS
+  // 5. SARAIGHAT ROAD-AND-RAIL BRIDGE & NORTH GUWAHATI / AMINGAON NETWORK
+  //    (NO direct road bridge from Fancy Bazaar to North Guwahati — ferry only!)
+  // =========================================================================
+  const sgSouth = latLonToWorld(26.1668, 91.6684); // Pandu / Jalukbari south abutment
+  const sgNorth = latLonToWorld(26.1832, 91.6758); // Amingaon north abutment
+  const amingaonPos = latLonToWorld(26.1912, 91.6798);
+  const northGhyCenter = latLonToWorld(26.2008, 91.7215);
+  const northGhyGhat = latLonToWorld(26.2008, 91.7418);
+  const fancyGhatPos = latLonToWorld(26.1862, 91.7415);
+  const umanandaPos = latLonToWorld(26.1964, 91.7448);
+  const basisthaTemplePos = latLonToWorld(26.1032, 91.8152);
+  const deeporBeelPos = latLonToWorld(26.1205, 91.6560);
+
+  // Approach from Jalukbari Rotary northwards to Saraighat South Abutment (smooth ramp up to 18m deck!)
+  const sgAppS1 = addNode(-12980, -2060, 0.06);
+  const sgAppS2 = addNode(-12800, -2680, 4.2);
+  const sgAppS3 = addNode(-12665, -3150, 11.4);
+  const sgDeckS = addNode(sgSouth[0], sgSouth[1], 18.0);
+  // Span intermediate deck nodes strictly at y = 18.0m across the Brahmaputra gorge
+  const sgDeckM1 = addNode(sgSouth[0] + (sgNorth[0] - sgSouth[0]) * 0.25, sgSouth[1] + (sgNorth[1] - sgSouth[1]) * 0.25, 18.0);
+  const sgDeckM2 = addNode(sgSouth[0] + (sgNorth[0] - sgSouth[0]) * 0.5, sgSouth[1] + (sgNorth[1] - sgSouth[1]) * 0.5, 18.0);
+  const sgDeckM3 = addNode(sgSouth[0] + (sgNorth[0] - sgSouth[0]) * 0.75, sgSouth[1] + (sgNorth[1] - sgSouth[1]) * 0.75, 18.0);
+  const sgDeckN = addNode(sgNorth[0], sgNorth[1], 18.0);
+  // North bank ramp down cleanly into Amingaon
+  const sgAppN1 = addNode(-11680, -5620, 11.2);
+  const sgAppN2 = addNode(-11540, -5920, 4.4);
+  const amingaonNode = addNode(amingaonPos[0], amingaonPos[1], 0.06);
+
+  addRoad('Saraighat Approach South', 'trunk', 0, 11.2, [jalukbariFwd, sgAppS1, sgAppS2, sgAppS3, sgDeckS]);
+  addRoad('Saraighat Bridge', 'trunk', 0, 11.6, [sgDeckS, sgDeckM1, sgDeckM2, sgDeckM3, sgDeckN], 1, 2);
+  addRoad('Saraighat Approach North', 'trunk', 0, 11.2, [sgDeckN, sgAppN1, sgAppN2, amingaonNode]);
+
+  // Connect Amingaon eastward across North Guwahati (also linking existing Kumar Bhaskar Varma Setu north end 5812/5862!)
+  const ngWest1 = addNode(-10620, -6480, 0.06);
+  const ngWest2 = addNode(-10120, -7620, 0.06);
+  const ngKBLink = addNode(-9560, -8850, 0.06);
+  // Keep 5812 & 5862 connected smoothly on North Guwahati side
+  addRoad('Amingaon–North Guwahati Road', 'primary', 0, 9.6, [amingaonNode, ngWest1, ngWest2, ngKBLink, 5812]);
+  addRoad('North Guwahati Link Road', 'primary', 0, 9.6, [5862, ngKBLink]);
+
+  // North Guwahati Riverfront & Rajaduar Ferry Ghat Road
+  const ngMid1 = addNode(-8720, -8560, 0.06);
+  const ngMid2 = addNode(-7950, -7920, 0.06);
+  const ngCenterNode = addNode(northGhyCenter[0], northGhyCenter[1], 0.06);
+  const ngEast1 = addNode(-6180, -7340, 0.06);
+  const ngGhatNode = addNode(northGhyGhat[0], -7540, 0.06);
+  addRoad('North Guwahati Riverfront Road', 'secondary', 0, 8.6, [ngKBLink, ngMid1, ngMid2, ngCenterNode, ngEast1, ngGhatNode]);
+
+  // Fancy Bazaar / Kachari Ghat South-Bank Ferry Approach (terminates at the south ferry jetty — NO bridge!)
+  const fbGhatMid = addNode(-5165, -5835, 0.06);
+  const fbGhatEnd = addNode(fancyGhatPos[0], -5790, 0.06);
+  addRoad('Fancy Bazaar Ghat Road', 'secondary', 0, 7.6, [5182, fbGhatMid, fbGhatEnd]);
+
+  // Basistha Ashram / Hill Stream approach spur (for exploring Basistha hills & river)
+  const btNear = 1746; // Basistha Chariali landmark node
+  const btSpur1 = addNode(1180, 2760, 0.06);
+  const btSpur2 = addNode(1760, 3160, 0.06);
+  const btSpur3 = addNode(basisthaTemplePos[0], basisthaTemplePos[1] - 80, 0.06);
+  addRoad('Basistha Temple Road', 'secondary', 0, 7.4, [btNear, btSpur1, btSpur2, btSpur3]);
+
+  // =========================================================================
+  // 6. REGISTER NEW SEARCHABLE REAL-WORLD LANDMARKS
   // =========================================================================
   const newLandmarks: Landmark[] = [
     {
@@ -451,7 +521,7 @@ export function buildExtendedGuwahatiDataset(base: GuwahatiOsmDataset): Extended
       area: 'Jalukbari',
       lat: JALUKBARI_LATLON.lat,
       lon: JALUKBARI_LATLON.lon,
-      desc: 'Major western roundabout linking Assam Trunk Road, Gauhati University & NH-17 Airport Highway',
+      desc: 'Major western roundabout linking Assam Trunk Road, Saraighat Bridge & NH-17 Airport Highway',
       x: nodes[jalukbariFwd][0],
       z: nodes[jalukbariFwd][1],
       node: jalukbariFwd,
@@ -465,6 +535,83 @@ export function buildExtendedGuwahatiDataset(base: GuwahatiOsmDataset): Extended
       desc: 'Western NH-17 approach corridor leading to LGBI International Airport',
       x: nodes[azaraFwd][0],
       z: nodes[azaraFwd][1],
+      node: azaraFwd,
+    },
+    {
+      id: 'saraighat-bridge',
+      name: 'Saraighat Bridge',
+      area: 'Jalukbari – Amingaon',
+      lat: 26.1754,
+      lon: 91.6722,
+      desc: 'Historic double-deck steel rail-cum-road bridge spanning the Brahmaputra gorge',
+      x: nodes[sgDeckM2][0],
+      z: nodes[sgDeckM2][1],
+      node: sgDeckM2,
+    },
+    {
+      id: 'amingaon',
+      name: 'Amingaon',
+      area: 'North Guwahati',
+      lat: 26.1912,
+      lon: 91.6798,
+      desc: 'Northern bridgehead of Saraighat Bridge connecting to North Guwahati & Kamrup',
+      x: nodes[amingaonNode][0],
+      z: nodes[amingaonNode][1],
+      node: amingaonNode,
+    },
+    {
+      id: 'north-guwahati',
+      name: 'North Guwahati',
+      area: 'North Bank',
+      lat: 26.2008,
+      lon: 91.7215,
+      desc: 'Scenic north bank of the Brahmaputra linked via Saraighat Bridge and river ferries',
+      x: nodes[ngCenterNode][0],
+      z: nodes[ngCenterNode][1],
+      node: ngCenterNode,
+    },
+    {
+      id: 'fancy-bazaar-ghat',
+      name: 'Fancy Bazaar Ferry Ghat',
+      area: 'Brahmaputra Riverfront',
+      lat: 26.1862,
+      lon: 91.7415,
+      desc: 'Historic passenger ferry ghat to North Guwahati & Umananda Island (no road bridge here)',
+      x: nodes[fbGhatEnd][0],
+      z: nodes[fbGhatEnd][1],
+      node: fbGhatEnd,
+    },
+    {
+      id: 'umananda-island',
+      name: 'Umananda Island',
+      area: 'Brahmaputra River',
+      lat: 26.1964,
+      lon: 91.7448,
+      desc: 'Peacock Island — iconic granite river island with historic Shiva temple in the Brahmaputra',
+      x: umanandaPos[0],
+      z: umanandaPos[1],
+      node: fbGhatEnd,
+    },
+    {
+      id: 'basistha-river',
+      name: 'Basistha River & Hills',
+      area: 'Basistha / Garbhanga',
+      lat: 26.1032,
+      lon: 91.8152,
+      desc: 'Hill-fed stream descending from Garbhanga range toward Mora Bharalu & Deepor Beel',
+      x: nodes[btSpur2][0],
+      z: nodes[btSpur2][1],
+      node: btSpur2,
+    },
+    {
+      id: 'deepor-beel',
+      name: 'Deepor Beel',
+      area: 'Southwest Guwahati',
+      lat: 26.1205,
+      lon: 91.6560,
+      desc: 'Ramsar freshwater wetland receiving drainage from Basistha River & Mora Bharalu',
+      x: deeporBeelPos[0],
+      z: deeporBeelPos[1],
       node: azaraFwd,
     },
   ];

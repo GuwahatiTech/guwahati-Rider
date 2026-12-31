@@ -18,7 +18,7 @@ export interface SkySystem {
 }
 
 export function createSkyDome(): SkySystem {
-  const geo = new THREE.SphereGeometry(3200, 32, 20);
+  const geo = new THREE.SphereGeometry(2400, 32, 20);
   const uniforms = {
     uTime: { value: 0 },
     uZenithColor: { value: new THREE.Color(0x4b7ea8) },
@@ -34,6 +34,7 @@ export function createSkyDome(): SkySystem {
     uniforms,
     side: THREE.BackSide,
     depthWrite: false,
+    depthTest: false,
     fog: false,
     vertexShader: /* glsl */ `
       varying vec3 vWorldDir;
@@ -140,6 +141,7 @@ export function createSkyDome(): SkySystem {
 
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
+  mesh.renderOrder = -1000;
 
   return {
     mesh,

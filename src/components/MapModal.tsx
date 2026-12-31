@@ -3,6 +3,15 @@ import { Navigation, Search, X, MapPin } from 'lucide-react';
 import type { Landmark, RouteResult } from '../game/types';
 import { getRoadNetwork } from '../world/roadNetwork';
 import { AIRPORT_RUNWAY_ANGLE, AIRPORT_RUNWAY_CENTER, AIRPORT_RUNWAY_LENGTH, AIRPORT_RUNWAY_WIDTH, STATION_POS } from '../world/landmarkExtension';
+import {
+  BRAHMAPUTRA_NORTH_BANK,
+  BRAHMAPUTRA_SANDBARS,
+  BRAHMAPUTRA_SOUTH_BANK,
+  DEEPOR_BEEL_POLY,
+  FERRY_CROSSINGS,
+  MINOR_RIVER_CHANNELS,
+  UMANANDA_POS,
+} from '../world/geographyData';
 
 interface MapModalProps {
   playerX: number;
@@ -72,7 +81,7 @@ export const MapModal: React.FC<MapModalProps> = ({
       ctx.lineTo(sx, h);
       ctx.stroke();
     }
-    for (let gz = -11000; gz <= 7000; gz += 1000) {
+    for (let gz = -13000; gz <= 7000; gz += 1000) {
       const sy = cy + (gz - panZ) * zoom;
       ctx.beginPath();
       ctx.moveTo(0, sy);
@@ -80,20 +89,75 @@ export const MapModal: React.FC<MapModalProps> = ({
       ctx.stroke();
     }
 
-    // Brahmaputra river north of Bharalumukh -> Fancy Bazar -> Panbazar -> Uzan Bazar
-    if (net.data.riverBank && net.data.riverBank.length >= 2) {
-      const rb = net.data.riverBank;
-      ctx.fillStyle = 'rgba(42, 96, 122, 0.55)';
+    // Real Brahmaputra River dual-bank polygon (south & north banks)
+    ctx.fillStyle = 'rgba(38, 98, 128, 0.62)';
+    ctx.beginPath();
+    BRAHMAPUTRA_SOUTH_BANK.forEach(([rx, rz], idx) => {
+      const sx = cx + (rx - panX) * zoom;
+      const sy = cy + (rz - panZ) * zoom;
+      if (idx === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    });
+    for (let i = BRAHMAPUTRA_NORTH_BANK.length - 1; i >= 0; i--) {
+      const [rx, rz] = BRAHMAPUTRA_NORTH_BANK[i];
+      ctx.lineTo(cx + (rx - panX) * zoom, cy + (rz - panZ) * zoom);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    // Alluvial Brahmaputra sandbars (chars) & Umananda (Peacock) Island
+    ctx.fillStyle = 'rgba(196, 174, 134, 0.45)';
+    for (const s of BRAHMAPUTRA_SANDBARS) {
+      ctx.save();
+      ctx.translate(cx + (s.cx - panX) * zoom, cy + (s.cz - panZ) * zoom);
+      ctx.rotate(-s.angle);
       ctx.beginPath();
-      ctx.moveTo(cx + (rb[0][0] - 4000 - panX) * zoom, cy + (rb[0][1] - panZ) * zoom);
-      for (const [rx, rz] of rb) {
-        ctx.lineTo(cx + (rx - panX) * zoom, cy + (rz - panZ) * zoom);
-      }
-      ctx.lineTo(cx + (rb[rb.length - 1][0] + 4000 - panX) * zoom, cy + (rb[rb.length - 1][1] - panZ) * zoom);
-      ctx.lineTo(cx + (rb[rb.length - 1][0] + 4000 - panX) * zoom, 0);
-      ctx.lineTo(cx + (rb[0][0] - 4000 - panX) * zoom, 0);
-      ctx.closePath();
+      ctx.ellipse(0, 0, Math.max(2, s.rx * zoom), Math.max(1.2, s.rz * zoom), 0, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
+    }
+    ctx.fillStyle = '#4c7548';
+    ctx.beginPath();
+    ctx.ellipse(cx + (UMANANDA_POS[0] - panX) * zoom, cy + (UMANANDA_POS[1] - panZ) * zoom, Math.max(3, 185 * zoom), Math.max(2, 115 * zoom), 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Deepor Beel Ramsar wetland polygon
+    ctx.fillStyle = 'rgba(42, 92, 86, 0.62)';
+    ctx.beginPath();
+    DEEPOR_BEEL_POLY.forEach(([bx, bz], idx) => {
+      const sx = cx + (bx - panX) * zoom;
+      const sy = cy + (bz - panZ) * zoom;
+      if (idx === 0) ctx.moveTo(sx, sy);
+      else ctx.lineTo(sx, sy);
+    });
+    ctx.closePath();
+    ctx.fill();
+
+    // Bharalu + Bahini & Basistha -> Mora Bharalu channels
+    for (const ch of MINOR_RIVER_CHANNELS) {
+      ctx.strokeStyle = ch.id === 'bharalu-river' || ch.id === 'bahini-river' ? 'rgba(66, 142, 160, 0.72)' : 'rgba(54, 152, 164, 0.72)';
+      ctx.lineWidth = Math.max(1.4, (ch.widths[0] * zoom) + 0.9);
+      ctx.beginPath();
+      ch.points.forEach(([px, pz], idx) => {
+        const sx = cx + (px - panX) * zoom;
+        const sy = cy + (pz - panZ) * zoom;
+        if (idx === 0) ctx.moveTo(sx, sy);
+        else ctx.lineTo(sx, sy);
+      });
+      ctx.stroke();
+    }
+
+    // Fancy Bazaar <-> North Guwahati Ferry dashed line (NO road bridge!)
+    for (const fc of FERRY_CROSSINGS) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(110, 212, 240, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([5, 5]);
+      ctx.beginPath();
+      ctx.moveTo(cx + (fc.southGhat[0] - panX) * zoom, cy + (-5810 - panZ) * zoom);
+      ctx.lineTo(cx + (fc.northGhat[0] - panX) * zoom, cy + (-7520 - panZ) * zoom);
+      ctx.stroke();
+      ctx.restore();
     }
 
     // Real OSM building footprints
@@ -180,7 +244,12 @@ export const MapModal: React.FC<MapModalProps> = ({
       const sy = cy + (lm.z - panZ) * zoom;
       const isSel = lm.id === selectedLandmark.id;
       const isMajorIcon =
-        lm.id === 'kamakhya-temple' || lm.id === 'guwahati-railway-station' || lm.id === 'lgbi-airport';
+        lm.id === 'kamakhya-temple' ||
+        lm.id === 'guwahati-railway-station' ||
+        lm.id === 'lgbi-airport' ||
+        lm.id === 'saraighat-bridge' ||
+        lm.id === 'fancy-bazaar-ghat' ||
+        lm.id === 'north-guwahati';
       const iconColor =
         lm.id === 'kamakhya-temple'
           ? '#ff7a3c'
@@ -188,6 +257,10 @@ export const MapModal: React.FC<MapModalProps> = ({
             ? '#e35b5b'
             : lm.id === 'lgbi-airport'
               ? '#4db8ff'
+              : lm.id === 'saraighat-bridge'
+                ? '#f2be6b'
+                : lm.id === 'fancy-bazaar-ghat' || lm.id === 'umananda-island'
+                  ? '#5fd4e8'
               : '#f3efe6';
       ctx.fillStyle = isSel ? '#e8a33d' : iconColor;
       ctx.beginPath();
@@ -253,7 +326,7 @@ export const MapModal: React.FC<MapModalProps> = ({
               Guwahati City Map
             </h2>
             <p className="text-xs text-[#f3efe6]/60">
-              Phase 3 · Kamakhya Temple, Railway Station & LGBI Airport connected © OpenStreetMap (ODbL)
+              Hills, Brahmaputra, Bharalu, Basistha, Deepor Beel, Saraighat Bridge & North Guwahati Ferry © OpenStreetMap (ODbL)
             </p>
           </div>
           <button
@@ -277,7 +350,7 @@ export const MapModal: React.FC<MapModalProps> = ({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search Kamakhya, Station, Airport, Maligaon, Panbazar..."
+                  placeholder="Search Saraighat, North Guwahati, Kamakhya, Station, Airport..."
                   aria-label="Search Guwahati locations"
                   className="w-full pl-9 pr-3 py-2 bg-black/35 border border-white/15 rounded-md text-sm text-[#f3efe6] placeholder:text-[#f3efe6]/40 focus:outline-none focus:border-[#e8a33d]"
                 />

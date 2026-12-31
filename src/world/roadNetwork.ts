@@ -13,6 +13,13 @@ import {
   buildExtendedGuwahatiDataset,
   getNilachalTerrainElevation,
 } from './landmarkExtension';
+import {
+  getGuwahatiTerrainElevation,
+  registerFlatRoadCorridors,
+  setNilachalElevationCallback,
+} from './geographyData';
+
+setNilachalElevationCallback(getNilachalTerrainElevation);
 
 const EXTENDED = buildExtendedGuwahatiDataset(rawData as unknown as GuwahatiOsmDataset);
 export const OSM_DATA: GuwahatiOsmDataset = EXTENDED.dataset;
@@ -124,6 +131,18 @@ export class GuwahatiRoadNetwork {
     for (let i = 0; i < this.segments.length; i++) {
       this.segments[i].halfWidth = this.roadClassifications[this.segments[i].roadIndex].effectiveWidth * 0.5;
     }
+    // Register all flat ground road corridors so hills blend down cleanly along every street
+    const flatCorridors: { ax: number; az: number; bx: number; bz: number; halfW: number }[] = [];
+    for (let i = 0; i < this.segments.length; i++) {
+      const seg = this.segments[i];
+      const road = this.roads[seg.roadIndex];
+      if (!road) continue;
+      // Exclude steep uphill Kamakhya Temple approach & Saraighat bridge approaches
+      if (/Kamakhya Temple Road|Kamakhya Parking|Saraighat/i.test(road.name)) continue;
+      if (seg.yA > 1.5 || seg.yB > 1.5) continue;
+      flatCorridors.push({ ax: seg.ax, az: seg.az, bx: seg.bx, bz: seg.bz, halfW: seg.halfWidth });
+    }
+    registerFlatRoadCorridors(flatCorridors);
     this.buildSignals();
   }
 
@@ -675,7 +694,7 @@ export class GuwahatiRoadNetwork {
       const effW = this.roadClassifications[m.roadIndex]?.effectiveWidth ?? m.road.w;
       if (m.dist <= effW * 0.65) return m.y;
     }
-    return getNilachalTerrainElevation(x, z);
+    return getGuwahatiTerrainElevation(x, z);
   }
 
   public getTrafficDensityFactor(x: number, z: number): number {

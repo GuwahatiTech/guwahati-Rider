@@ -230,7 +230,7 @@ function buildKamakhyaLandmark(
     const wx = NILACHAL_CENTER[0] + lx;
     const wz = NILACHAL_CENTER[1] + lz;
     const y = getNilachalTerrainElevation(wx, wz);
-    posAttr.setY(i, Math.max(-0.35, y - 0.15)); // slightly below plateau road/paving at summit
+    posAttr.setY(i, Math.max(-0.55, y > 1.0 ? y - 0.04 : y - 0.45)); // slightly above regional mesh on slopes, tucked cleanly below flat valley roads
     const slopeBlend = Math.min(1, Math.max(0, (y - 6) / (NILACHAL_SUMMIT_Y - 6)));
     tmpC.copy(cGrass).lerp(cDeepForest, slopeBlend * 0.65);
     if (y > 22 && y < 52 && Math.sin(wx * 0.045) * Math.cos(wz * 0.045) > 0.25) {

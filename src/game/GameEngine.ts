@@ -9,7 +9,8 @@ import {
   type VehicleState,
 } from './physics';
 import { TrafficSystem } from './trafficSystem';
-import { getNilachalTerrainElevation, resolveRestrictedZones } from '../world/landmarkExtension';
+import { resolveRestrictedZones } from '../world/landmarkExtension';
+import { getGuwahatiTerrainElevation } from '../world/geographyData';
 import {
   GRAPHICS_PRESET_DEFAULTS,
   type CameraMode,
@@ -488,9 +489,9 @@ export class GameEngine {
       }
     }
 
-    // View distance
+    // View distance expanded to showcase Brahmaputra, North Guwahati & Guwahati hill ranges
     this.camera.far =
-      opts.viewDistance === 'ultra' ? 4800 : opts.viewDistance === 'far' ? 3800 : opts.viewDistance === 'medium' ? 2800 : 1900;
+      opts.viewDistance === 'ultra' ? 9200 : opts.viewDistance === 'far' ? 7200 : opts.viewDistance === 'medium' ? 5200 : 3600;
     this.camera.updateProjectionMatrix();
 
     // Vegetation density (live instanced count scaling — zero geometry rebuild!)
@@ -723,9 +724,10 @@ export class GameEngine {
             : preset.fogDensity;
     const viewFogMult =
       opts.viewDistance === 'ultra' ? 0.85 : opts.viewDistance === 'far' ? 1.0 : opts.viewDistance === 'medium' ? 1.25 : 1.55;
+    const clearFogScale = isFoggy || isRain ? 1.0 : 0.52;
 
     this.scene.background = new THREE.Color(bgColor);
-    this.scene.fog = new THREE.FogExp2(fogColor, baseFogDensity * viewFogMult);
+    this.scene.fog = new THREE.FogExp2(fogColor, baseFogDensity * viewFogMult * clearFogScale);
 
     this.sunLight.color.setHex(preset.sunColor);
     const sunWeatherScale =
@@ -945,7 +947,7 @@ export class GameEngine {
       const onRoad = Boolean(nearest && nearest.dist <= effW * 0.65);
       const targetGroundY = onRoad && nearest
         ? nearest.y + this.network.getRoadSurfaceBias(nearest.roadIndex)
-        : getNilachalTerrainElevation(this.state.x, this.state.z);
+        : getGuwahatiTerrainElevation(this.state.x, this.state.z);
 
       const prevDist = this.state.distanceMeters;
       this.state = stepVehiclePhysics(this.state, this.currentVehicleSpec, input, dt, {
@@ -1082,11 +1084,8 @@ export class GameEngine {
     if (this.shakeTrauma > 0.001) this.shakePhase += dt * 28;
     this.updateCamera(dt, false);
 
-    // 7. Flowing Brahmaputra river ripples, vegetation wind sway, night fill light, sky dome & route beacon
-    if (this.world.riverWaterNormal) {
-      this.world.riverWaterNormal.offset.x += dt * 0.022;
-      this.world.riverWaterNormal.offset.y += dt * 0.005;
-    }
+    // 7. Flowing Brahmaputra/Bharalu/Basistha water ripples, monsoon surge, animated river ferries & wind sway
+    this.world.hydrology.update(dt, this.elapsedSec, this.settings.weather, this.settings.timeOfDay);
     const windSpeed = this.settings.weather === 'monsoon' ? 2.4 : this.settings.weather === 'rain' ? 1.65 : 1.0;
     this.world.windUniform.value += dt * windSpeed;
 
@@ -1484,11 +1483,82 @@ export class GameEngine {
         return true;
       }
     }
-    if (s === 'maligaon') {
+    if (s === 'maligaon' || s === 'kamakhya-view') {
       const lm = this.network.landmarks.find((l) => l.id === 'maligaon');
       if (lm) {
-        const sp = this.network.getSpawnPoint(lm.id);
-        this.teleportTo(sp.x, sp.z, sp.yaw);
+        // Right on Assam Trunk Road facing due north straight up at Nilachal Hill & Kamakhya Temple dome
+        this.teleportTo(lm.x, lm.z, 0.0, 0.14);
+        return true;
+      }
+    }
+    if (s === 'nilachal-bhootnath' || s === 'bhootnath') {
+      // Positioned cleanly on the AT Road corridor east of Nilachal facing west toward Bhootnath ridge & Kamakhya
+      const nr = this.network.findNearestRoad(-7556.2, -3435.3, 2);
+      this.teleportTo(nr?.x ?? -7556.2, nr?.z ?? -3435.3, 1.53, 0.14);
+      return true;
+    }
+    if (s === 'basistha-hills' || s === 'basistha-river') {
+      // Right on Basistha Temple Road looking southeast toward Garbhanga foothills & rocky Basistha River channel
+      this.teleportTo(1760, 3160, -2.24, 0.12);
+      return true;
+    }
+    if (s === 'ganeshguri-hills' || s === 'hengrabari') {
+      // On Dispur / Ganeshguri road corridor looking east across valley toward Hengrabari Hills
+      const nr = this.network.findNearestRoad(-229.7, -571.0, 2);
+      this.teleportTo(nr?.x ?? -229.7, nr?.z ?? -571.0, -1.42, 0.14);
+      return true;
+    }
+    if (s === 'chandmari-narengi' || s === 'noonmati-hills') {
+      // Right on Maniram Dewan Road facing east-northeast toward Noonmati–Sunsali & Narengi hill chain
+      const nr = this.network.findNearestRoad(420.9, -5266.0, 2);
+      this.teleportTo(nr?.x ?? 420.9, nr?.z ?? -5266.0, -1.21, 0.14);
+      return true;
+    }
+    if (s === 'fancy-bazaar-river' || s === 'fancy-bazaar-ghat') {
+      // On the open Fancy Bazaar riverfront north of M.G. Road facing straight north across Brahmaputra & Umananda Island
+      this.teleportTo(-5246, -5845, 0.0, 0.12);
+      return true;
+    }
+    if (s === 'bharalu-river' || s === 'bharalu') {
+      // On the road beside the Bharalu urban retaining-wall channel looking west toward Bharalumukh sluice gate
+      const nr = this.network.findNearestRoad(-5406.3, -4281.0, 2);
+      this.teleportTo(nr?.x ?? -5406.3, nr?.z ?? -4281.0, 1.03, 0.12);
+      return true;
+    }
+    if (s === 'saraighat-bridge' || s === 'saraighat') {
+      const sg = this.network.roads.find((r) => r.name === 'Saraighat Bridge');
+      if (sg && sg.n.length >= 2) {
+        const a = this.network.nodes[sg.n[1]];
+        const b = this.network.nodes[sg.n[2]];
+        const mx = a[0] + (b[0] - a[0]) * 0.4;
+        const mz = a[1] + (b[1] - a[1]) * 0.4;
+        this.teleportTo(mx, mz, Math.atan2(-(b[0] - a[0]), -(b[1] - a[1])), 18.14);
+        return true;
+      }
+    }
+    if (s === 'saraighat-drive') {
+      // Near north end of Saraighat Bridge looking down the viaduct toward Amingaon / North Guwahati!
+      const sgN = this.network.roads.find((r) => r.name === 'Saraighat Bridge');
+      if (sgN) {
+        const a = this.network.nodes[sgN.n[sgN.n.length - 2]];
+        const b = this.network.nodes[sgN.n[sgN.n.length - 1]];
+        const mx = a[0] + (b[0] - a[0]) * 0.65;
+        const mz = a[1] + (b[1] - a[1]) * 0.65;
+        this.teleportTo(mx, mz, Math.atan2(-(b[0] - a[0]), -(b[1] - a[1])), 18.14);
+        return true;
+      }
+    }
+    if (s === 'north-guwahati') {
+      const lm = this.network.landmarks.find((l) => l.id === 'north-guwahati');
+      if (lm) {
+        this.teleportTo(lm.x, lm.z, -1.55, 0.14);
+        return true;
+      }
+    }
+    if (s === 'amingaon') {
+      const lm = this.network.landmarks.find((l) => l.id === 'amingaon');
+      if (lm) {
+        this.teleportTo(lm.x, lm.z, -2.55, 0.14);
         return true;
       }
     }

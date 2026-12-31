@@ -2,8 +2,10 @@ import * as THREE from 'three';
 import type { GuwahatiRoadNetwork } from './roadNetwork';
 import { getRoadNodeElevation } from './roadNetwork';
 import { createRoadSignTexture, type PbrTextureSet } from './pbrTextures';
-import { getNilachalTerrainElevation, isInsideLandmarkExclusion } from './landmarkExtension';
+import { isInsideLandmarkExclusion } from './landmarkExtension';
+import { getGuwahatiTerrainElevation, isInsideAnyWater } from './geographyData';
 import { buildLandmarksGroup } from './landmarksBuilder';
+import { buildHydrologyTerrainGroup, type HydrologyTerrainController } from './hydrologyTerrainBuilder';
 
 export interface BuildingCollider {
   x: number;
@@ -38,6 +40,7 @@ export interface BuiltGuwahatiWorld {
   vegetationEntries: VegetationInstanceEntry[];
   windUniform: { value: number };
   riverWaterNormal: THREE.CanvasTexture | null;
+  hydrology: HydrologyTerrainController;
   routeLineMesh: THREE.Mesh;
   routeBeacon: THREE.Mesh;
   dispose: () => void;
@@ -102,79 +105,16 @@ export function buildGuwahatiEnvironment(
   const signalMeshes: SignalMeshGroup[] = [];
   const disposables: { dispose: () => void }[] = [];
 
-  // 1. Rich Assam valley terrain PBR plane covering eastern Narengi through western Borjhar/Azara Airport
-  const terrainGeo = new THREE.PlaneGeometry(38000, 28000, 24, 24);
-  const terrainMat = new THREE.MeshStandardMaterial({
-    map: textures.terrain,
-    normalMap: textures.terrainNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    color: 0xffffff,
-    roughness: 0.96,
-    metalness: 0.0,
-  });
-  const terrain = new THREE.Mesh(terrainGeo, terrainMat);
-  terrain.rotation.x = -Math.PI / 2;
-  terrain.position.set(-8500, -0.08, -1800);
-  terrain.receiveShadow = true;
-  root.add(terrain);
-  disposables.push(terrainGeo, terrainMat);
-
-  // Distant layered rolling green hills (Narakasur, Basistha, Nilachal & Meghalaya foothills)
-  const hillMatNear = new THREE.MeshStandardMaterial({ color: 0x2d4332, roughness: 0.96, metalness: 0 });
-  const hillMatFar = new THREE.MeshStandardMaterial({ color: 0x3b5349, roughness: 0.98, metalness: 0 });
-  const hillGeo = new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
-  disposables.push(hillMatNear, hillMatFar, hillGeo);
-  for (let i = 0; i < 40; i++) {
-    const ang = (i / 40) * Math.PI * 2;
-    const isFar = i % 2 === 0;
-    const dist = (isFar ? 7600 : 6100) + hash2(i, 3) * 1500;
-    const hill = new THREE.Mesh(hillGeo, isFar ? hillMatFar : hillMatNear);
-    const w = (isFar ? 1850 : 1320) + hash2(i, 7) * 950;
-    const h = (isFar ? 290 : 185) + hash2(i, 11) * 210;
-    hill.scale.set(w, h, w * (0.68 + hash2(i, 5) * 0.45));
-    hill.position.set(Math.cos(ang) * dist, -12, Math.sin(ang) * dist);
-    hill.rotation.y = ang + hash2(i, 9);
-    root.add(hill);
-  }
-
-  // Brahmaputra River along northern Guwahati riverfront with animated ripple normal map
-  let riverWaterNormal: THREE.CanvasTexture | null = null;
-  if (network.data.riverBank && network.data.riverBank.length >= 2) {
-    const riverShape = new THREE.Shape();
-    const rb = network.data.riverBank;
-    riverShape.moveTo(rb[0][0] - 4500, -rb[0][1]);
-    for (let i = 0; i < rb.length; i++) {
-      riverShape.lineTo(rb[i][0], -rb[i][1]);
-    }
-    riverShape.lineTo(rb[rb.length - 1][0] + 4500, -rb[rb.length - 1][1]);
-    riverShape.lineTo(rb[rb.length - 1][0] + 4500, -(rb[rb.length - 1][1] - 3200));
-    riverShape.lineTo(rb[0][0] - 4500, -(rb[0][1] - 3200));
-    riverShape.closePath();
-
-    const riverGeo = new THREE.ShapeGeometry(riverShape);
-    riverGeo.rotateX(-Math.PI / 2);
-    // Normalize river UVs to real world meters so water ripples tile crisply
-    const rPos = riverGeo.attributes.position;
-    const rUv = riverGeo.attributes.uv;
-    for (let i = 0; i < rPos.count; i++) {
-      rUv.setXY(i, rPos.getX(i) * 0.0045, rPos.getZ(i) * 0.0045);
-    }
-    riverWaterNormal = textures.waterNormal;
-    const riverMat = new THREE.MeshStandardMaterial({
-      color: 0x26546c,
-      normalMap: textures.waterNormal,
-      normalScale: new THREE.Vector2(0.85, 0.85),
-      roughness: 0.14,
-      metalness: 0.68,
-      envMapIntensity: 1.45,
-      side: THREE.DoubleSide,
-    });
-    const riverMesh = new THREE.Mesh(riverGeo, riverMat);
-    riverMesh.position.y = 0.04;
-    riverMesh.frustumCulled = false;
-    root.add(riverMesh);
-    disposables.push(riverGeo, riverMat);
-  }
+  // 1. Real Guwahati Geography: Multi-range Hills, Brahmaputra, Bharalu, Basistha, Deepor Beel,
+  //    Umananda Island, Saraighat Rail-cum-Road Bridge & Fancy Bazaar <-> North Guwahati Ferry
+  const hydrology = buildHydrologyTerrainGroup(
+    network,
+    textures,
+    disposables as (THREE.BufferGeometry | THREE.Material | THREE.Texture)[],
+  );
+  root.add(hydrology.group);
+  for (const c of hydrology.colliders) colliders.push(c);
+  const riverWaterNormal: THREE.CanvasTexture | null = textures.waterNormal;
 
   // 2. Real OpenStreetMap PBR Road Ribbons + Interlocking Paver Footpaths + Flyovers + Dividers
   const matPrimary = new THREE.MeshStandardMaterial({
@@ -406,11 +346,12 @@ export function buildGuwahatiEnvironment(
         }
       }
 
-      if (isBridge && i > 0) {
+      const isHillGuardrail = !isBridge && /Kamakhya Temple Road/i.test(road.name) && y > 2.2;
+      if ((isBridge || isHillGuardrail) && i > 0) {
         const [px, pz] = network.nodes[road.n[i - 1]];
         const py = elevs[i - 1] + baseLayerBias;
         const sideW = hw + 0.16;
-        const railH = 0.94;
+        const railH = isBridge ? 0.94 : 0.72;
         const cBase = curbPos.length / 3;
         curbPos.push(
           px - rx * sideW, py, pz - rz * sideW,
@@ -439,7 +380,8 @@ export function buildGuwahatiEnvironment(
           uBase, uBase + 2, uBase + 1, uBase + 2, uBase + 3, uBase + 1,
         );
 
-        if (y > 2.2) {
+        // Skip generic flyover piers under Saraighat Bridge (it has its own massive concrete river piers + cutwaters + lower rail deck)
+        if (y > 2.2 && !/Saraighat Bridge/i.test(road.name)) {
           tmpVec.set(cx, y * 0.5, cz);
           tmpQuat.identity();
           tmpScale.set(1, y, 1);
@@ -704,6 +646,7 @@ export function buildGuwahatiEnvironment(
     }
     shape.closePath();
     if (isInsideLandmarkExclusion(b.cx, b.cz, 6)) continue;
+    if (isInsideAnyWater(b.cx, b.cz, 4)) continue;
     try {
       const geo = new THREE.ExtrudeGeometry(shape, { depth: b.h, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2);
@@ -721,6 +664,8 @@ export function buildGuwahatiEnvironment(
               ? assamHouseMat
               : residentialMat;
       const mesh = new THREE.Mesh(geo, mat);
+      const bElev = Math.max(0, getGuwahatiTerrainElevation(b.cx, b.cz));
+      if (bElev > 0.25) mesh.position.y = bElev - 0.35;
       mesh.castShadow = false;
       mesh.receiveShadow = true;
       root.add(mesh);
@@ -839,7 +784,8 @@ export function buildGuwahatiEnvironment(
 
   const isClearOfRoads = (x: number, z: number, minPad: number) => {
     if (isInsideLandmarkExclusion(x, z, 10)) return false;
-    if (getNilachalTerrainElevation(x, z) > 1.2) return false;
+    if (isInsideAnyWater(x, z, 10)) return false;
+    if (getGuwahatiTerrainElevation(x, z) > 1.8) return false;
     const m = network.findNearestRoad(x, z, 1);
     return !m || m.dist > m.road.w * 0.5 + minPad;
   };
@@ -1729,6 +1675,7 @@ export function buildGuwahatiEnvironment(
   root.add(landmarksRes.group);
   for (const c of landmarksRes.colliders) colliders.push(c);
   for (const em of landmarksRes.emissiveNightMats) buildingEmissiveMats.push(em);
+  for (const em of hydrology.emissiveNightMats) buildingEmissiveMats.push(em);
 
   return {
     root,
@@ -1744,6 +1691,7 @@ export function buildGuwahatiEnvironment(
     vegetationEntries,
     windUniform,
     riverWaterNormal,
+    hydrology,
     routeLineMesh,
     routeBeacon,
     dispose: () => {

@@ -2,6 +2,14 @@ import React, { useEffect, useRef } from 'react';
 import type { RouteResult } from '../game/types';
 import { getRoadNetwork } from '../world/roadNetwork';
 import { AIRPORT_RUNWAY_ANGLE, AIRPORT_RUNWAY_CENTER, AIRPORT_RUNWAY_LENGTH, AIRPORT_RUNWAY_WIDTH, STATION_POS } from '../world/landmarkExtension';
+import {
+  BRAHMAPUTRA_NORTH_BANK,
+  BRAHMAPUTRA_SOUTH_BANK,
+  DEEPOR_BEEL_POLY,
+  FERRY_CROSSINGS,
+  MINOR_RIVER_CHANNELS,
+  UMANANDA_POS,
+} from '../world/geographyData';
 
 interface MinimapProps {
   x: number;
@@ -50,6 +58,63 @@ export const Minimap: React.FC<MinimapProps> = ({
     ctx.arc(half, half, 38, 0, Math.PI * 2);
     ctx.arc(half, half, 66, 0, Math.PI * 2);
     ctx.stroke();
+
+    // Real Brahmaputra polygon, Deepor Beel, Bharalu/Basistha rivers & ferry crossing
+    ctx.fillStyle = 'rgba(38, 102, 132, 0.56)';
+    ctx.beginPath();
+    BRAHMAPUTRA_SOUTH_BANK.forEach(([rx, rz], idx) => {
+      const mx = half + (rx - x) * scale;
+      const my = half + (rz - z) * scale;
+      if (idx === 0) ctx.moveTo(mx, my);
+      else ctx.lineTo(mx, my);
+    });
+    for (let i = BRAHMAPUTRA_NORTH_BANK.length - 1; i >= 0; i--) {
+      const [rx, rz] = BRAHMAPUTRA_NORTH_BANK[i];
+      ctx.lineTo(half + (rx - x) * scale, half + (rz - z) * scale);
+    }
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.fillStyle = '#4c7548';
+    ctx.beginPath();
+    ctx.ellipse(half + (UMANANDA_POS[0] - x) * scale, half + (UMANANDA_POS[1] - z) * scale, Math.max(2, 185 * scale), Math.max(1.5, 115 * scale), 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = 'rgba(42, 92, 86, 0.55)';
+    ctx.beginPath();
+    DEEPOR_BEEL_POLY.forEach(([bx, bz], idx) => {
+      const mx = half + (bx - x) * scale;
+      const my = half + (bz - z) * scale;
+      if (idx === 0) ctx.moveTo(mx, my);
+      else ctx.lineTo(mx, my);
+    });
+    ctx.closePath();
+    ctx.fill();
+
+    for (const ch of MINOR_RIVER_CHANNELS) {
+      ctx.strokeStyle = 'rgba(64, 152, 168, 0.72)';
+      ctx.lineWidth = Math.max(1.8, ch.widths[0] * scale);
+      ctx.beginPath();
+      ch.points.forEach(([px, pz], idx) => {
+        const mx = half + (px - x) * scale;
+        const my = half + (pz - z) * scale;
+        if (idx === 0) ctx.moveTo(mx, my);
+        else ctx.lineTo(mx, my);
+      });
+      ctx.stroke();
+    }
+
+    for (const fc of FERRY_CROSSINGS) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(110, 212, 240, 0.8)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(half + (fc.southGhat[0] - x) * scale, half + (-5810 - z) * scale);
+      ctx.lineTo(half + (fc.northGhat[0] - x) * scale, half + (-7520 - z) * scale);
+      ctx.stroke();
+      ctx.restore();
+    }
 
     // Draw real OSM roads around player
     for (const r of net.roads) {
