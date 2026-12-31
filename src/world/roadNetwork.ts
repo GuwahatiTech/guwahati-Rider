@@ -9,7 +9,22 @@ import {
   type RoadClassification,
 } from './dividedRoadSystem';
 
-export const OSM_DATA = rawData as unknown as GuwahatiOsmDataset;
+import {
+  buildExtendedGuwahatiDataset,
+  getNilachalTerrainElevation,
+} from './landmarkExtension';
+
+const EXTENDED = buildExtendedGuwahatiDataset(rawData as unknown as GuwahatiOsmDataset);
+export const OSM_DATA: GuwahatiOsmDataset = EXTENDED.dataset;
+export const CUSTOM_NODE_ELEVATIONS: Map<number, number> = EXTENDED.customNodeElevations;
+export const LANDMARK_ANCHORS = {
+  stationForecourtPos: EXTENDED.stationForecourtPos,
+  kamakhyaParkingPos: EXTENDED.kamakhyaParkingPos,
+  airportForecourtPos: EXTENDED.airportForecourtPos,
+  kamakhyaGateNode: EXTENDED.kamakhyaGateNode,
+  maligaonNode: EXTENDED.maligaonNode,
+  azaraNode: EXTENDED.azaraNode,
+};
 
 export interface GraphEdge {
   to: number;
@@ -69,11 +84,12 @@ export function getRoadNodeElevation(
   road: OsmRoad,
   segmentProgress: number,
 ): number {
+  const custom = CUSTOM_NODE_ELEVATIONS.get(nodeIdx);
+  if (custom !== undefined) return custom;
   if (!road.br && road.ly <= 0) return 0.06;
   const peak = road.ly >= 2 ? 6.6 : 5.4;
   // Smooth arch along the flyover bridge length
   const ramp = Math.sin(Math.max(0, Math.min(1, segmentProgress)) * Math.PI);
-  void nodeIdx;
   return 0.06 + peak * Math.pow(ramp, 0.72);
 }
 
@@ -659,7 +675,7 @@ export class GuwahatiRoadNetwork {
       const effW = this.roadClassifications[m.roadIndex]?.effectiveWidth ?? m.road.w;
       if (m.dist <= effW * 0.65) return m.y;
     }
-    return 0.0;
+    return getNilachalTerrainElevation(x, z);
   }
 
   public getTrafficDensityFactor(x: number, z: number): number {

@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Navigation, Search, X, MapPin } from 'lucide-react';
 import type { Landmark, RouteResult } from '../game/types';
 import { getRoadNetwork } from '../world/roadNetwork';
+import { AIRPORT_RUNWAY_ANGLE, AIRPORT_RUNWAY_CENTER, AIRPORT_RUNWAY_LENGTH, AIRPORT_RUNWAY_WIDTH, STATION_POS } from '../world/landmarkExtension';
 
 interface MapModalProps {
   playerX: number;
@@ -64,14 +65,14 @@ export const MapModal: React.FC<MapModalProps> = ({
     // Subtle lat/lon grid
     ctx.strokeStyle = 'rgba(243,239,230,0.05)';
     ctx.lineWidth = 1;
-    for (let gx = -9000; gx <= 7000; gx += 1000) {
+    for (let gx = -23000; gx <= 7000; gx += 1000) {
       const sx = cx + (gx - panX) * zoom;
       ctx.beginPath();
       ctx.moveTo(sx, 0);
       ctx.lineTo(sx, h);
       ctx.stroke();
     }
-    for (let gz = -9000; gz <= 5000; gz += 1000) {
+    for (let gz = -11000; gz <= 7000; gz += 1000) {
       const sy = cy + (gz - panZ) * zoom;
       ctx.beginPath();
       ctx.moveTo(0, sy);
@@ -133,6 +134,27 @@ export const MapModal: React.FC<MapModalProps> = ({
       ctx.stroke();
     }
 
+    // Guwahati Railway Station tracks overlay (Paltan Bazaar)
+    ctx.save();
+    ctx.translate(cx + (STATION_POS[0] + 42 - panX) * zoom, cy + (STATION_POS[1] + 34 - panZ) * zoom);
+    ctx.rotate(-0.08);
+    ctx.strokeStyle = 'rgba(218, 92, 82, 0.8)';
+    ctx.lineWidth = Math.max(1.5, 4 * zoom * 10);
+    ctx.setLineDash([6, 4]);
+    ctx.beginPath();
+    ctx.moveTo(-140 * zoom, 0);
+    ctx.lineTo(140 * zoom, 0);
+    ctx.stroke();
+    ctx.restore();
+
+    // LGBI International Airport Runway 02/20 overlay (Borjhar, Azara)
+    ctx.save();
+    ctx.translate(cx + (AIRPORT_RUNWAY_CENTER[0] - panX) * zoom, cy + (AIRPORT_RUNWAY_CENTER[1] - panZ) * zoom);
+    ctx.rotate(-AIRPORT_RUNWAY_ANGLE);
+    ctx.fillStyle = '#536270';
+    ctx.fillRect(-AIRPORT_RUNWAY_WIDTH * zoom * 0.5, -AIRPORT_RUNWAY_LENGTH * zoom * 0.5, Math.max(3, AIRPORT_RUNWAY_WIDTH * zoom), Math.max(12, AIRPORT_RUNWAY_LENGTH * zoom));
+    ctx.restore();
+
     // Preview route line
     if (previewRoute && previewRoute.points.length >= 2) {
       ctx.strokeStyle = '#38d39f';
@@ -157,9 +179,19 @@ export const MapModal: React.FC<MapModalProps> = ({
       const sx = cx + (lm.x - panX) * zoom;
       const sy = cy + (lm.z - panZ) * zoom;
       const isSel = lm.id === selectedLandmark.id;
-      ctx.fillStyle = isSel ? '#e8a33d' : '#f3efe6';
+      const isMajorIcon =
+        lm.id === 'kamakhya-temple' || lm.id === 'guwahati-railway-station' || lm.id === 'lgbi-airport';
+      const iconColor =
+        lm.id === 'kamakhya-temple'
+          ? '#ff7a3c'
+          : lm.id === 'guwahati-railway-station'
+            ? '#e35b5b'
+            : lm.id === 'lgbi-airport'
+              ? '#4db8ff'
+              : '#f3efe6';
+      ctx.fillStyle = isSel ? '#e8a33d' : iconColor;
       ctx.beginPath();
-      ctx.arc(sx, sy, isSel ? 7 : 4, 0, Math.PI * 2);
+      ctx.arc(sx, sy, isSel ? 7.5 : isMajorIcon ? 5.8 : 4, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#0e1418';
       ctx.lineWidth = 2;
@@ -221,7 +253,7 @@ export const MapModal: React.FC<MapModalProps> = ({
               Guwahati City Map
             </h2>
             <p className="text-xs text-[#f3efe6]/60">
-              Phase 2 · Real road network across Guwahati & Brahmaputra riverfront © OpenStreetMap (ODbL)
+              Phase 3 · Kamakhya Temple, Railway Station & LGBI Airport connected © OpenStreetMap (ODbL)
             </p>
           </div>
           <button
@@ -245,7 +277,7 @@ export const MapModal: React.FC<MapModalProps> = ({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search Panbazar, Zoo Road, Chandmari, Beltola..."
+                  placeholder="Search Kamakhya, Station, Airport, Maligaon, Panbazar..."
                   aria-label="Search Guwahati locations"
                   className="w-full pl-9 pr-3 py-2 bg-black/35 border border-white/15 rounded-md text-sm text-[#f3efe6] placeholder:text-[#f3efe6]/40 focus:outline-none focus:border-[#e8a33d]"
                 />
@@ -277,7 +309,7 @@ export const MapModal: React.FC<MapModalProps> = ({
               })}
               {filteredLandmarks.length === 0 && (
                 <div className="text-xs text-[#f3efe6]/55 px-3 py-4">
-                  No Phase 1 landmark matches "{query}".
+                  No Guwahati landmark matches "{query}".
                 </div>
               )}
             </div>

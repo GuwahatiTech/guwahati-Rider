@@ -9,6 +9,7 @@ import {
   type VehicleState,
 } from './physics';
 import { TrafficSystem } from './trafficSystem';
+import { getNilachalTerrainElevation, resolveRestrictedZones } from '../world/landmarkExtension';
 import {
   GRAPHICS_PRESET_DEFAULTS,
   type CameraMode,
@@ -302,7 +303,7 @@ export class GameEngine {
 
     const width = container.clientWidth || window.innerWidth;
     const height = container.clientHeight || window.innerHeight;
-    this.camera = new THREE.PerspectiveCamera(60, width / Math.max(1, height), 0.25, 4200);
+    this.camera = new THREE.PerspectiveCamera(60, width / Math.max(1, height), 0.25, 5600);
 
     // Warm/cool outdoor lighting rig
     this.hemiLight = new THREE.HemisphereLight(0xbfdcf5, 0x5f6b4e, 0.8);
@@ -942,7 +943,9 @@ export class GameEngine {
       const nearest = this.network.findNearestRoad(this.state.x, this.state.z, 2, preferElevated);
       const effW = nearest ? (this.network.getRoadClassification(nearest.roadIndex)?.effectiveWidth ?? nearest.road.w) : 0;
       const onRoad = Boolean(nearest && nearest.dist <= effW * 0.65);
-      const targetGroundY = onRoad && nearest ? nearest.y + this.network.getRoadSurfaceBias(nearest.roadIndex) : 0.0;
+      const targetGroundY = onRoad && nearest
+        ? nearest.y + this.network.getRoadSurfaceBias(nearest.roadIndex)
+        : getNilachalTerrainElevation(this.state.x, this.state.z);
 
       const prevDist = this.state.distanceMeters;
       this.state = stepVehiclePhysics(this.state, this.currentVehicleSpec, input, dt, {
@@ -971,6 +974,13 @@ export class GameEngine {
       if (medianHit.hit && medianHit.scrapeSpeed > 2.2) {
         this.shakeTrauma = Math.min(0.55, this.shakeTrauma + Math.min(0.28, medianHit.scrapeSpeed * 0.026));
         this.audio.playImpact(medianHit.scrapeSpeed / 22);
+      }
+
+      // Restricted areas: Railway Station tracks & LGBI Airport airside/runway fence
+      const restrictHit = resolveRestrictedZones(this.state, vehR);
+      if (restrictHit.hit && this.state.collidedSpeedDrop > 2.0) {
+        this.shakeTrauma = Math.min(0.55, this.shakeTrauma + 0.25);
+        this.audio.playImpact(this.state.collidedSpeedDrop / 20);
       }
 
       // Traffic collisions
@@ -1448,6 +1458,38 @@ export class GameEngine {
           this.teleportTo(x, z, Math.atan2(-dirX, -dirZ), 0.06);
           return true;
         }
+      }
+    }
+    if (s === 'kamakhya' || s === 'kamakhya-temple' || s === 'nilachal') {
+      const lm = this.network.landmarks.find((l) => l.id === 'kamakhya-temple');
+      if (lm) {
+        // Place car at Kamakhya Parking Plaza facing the grand Torana entrance & Nilachal Shikhara dome!
+        this.teleportTo(lm.x - 10, lm.z - 6, 0.56, 58.14);
+        return true;
+      }
+    }
+    if (s === 'railway-station' || s === 'guwahati-station' || s === 'guwahati-railway-station' || s === 'station') {
+      const lm = this.network.landmarks.find((l) => l.id === 'guwahati-railway-station');
+      if (lm) {
+        // Place car right on the paved Station Road forecourt facing the grand clock tower & bilingual board!
+        this.teleportTo(lm.x + 36, lm.z - 6, 3.04, 0.14);
+        return true;
+      }
+    }
+    if (s === 'airport' || s === 'lgbi' || s === 'lgbi-airport' || s === 'borjhar') {
+      const lm = this.network.landmarks.find((l) => l.id === 'lgbi-airport');
+      if (lm) {
+        // Place car on paved LGBI Airport Parking Loop facing the sweeping glass terminal & GAU fascia sign!
+        this.teleportTo(lm.x + 56, lm.z + 24, 1.32, 0.14);
+        return true;
+      }
+    }
+    if (s === 'maligaon') {
+      const lm = this.network.landmarks.find((l) => l.id === 'maligaon');
+      if (lm) {
+        const sp = this.network.getSpawnPoint(lm.id);
+        this.teleportTo(sp.x, sp.z, sp.yaw);
+        return true;
       }
     }
     const lm = this.network.landmarks.find((l) => l.id === s);

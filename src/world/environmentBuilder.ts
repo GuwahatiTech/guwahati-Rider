@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { GuwahatiRoadNetwork } from './roadNetwork';
 import { getRoadNodeElevation } from './roadNetwork';
 import { createRoadSignTexture, type PbrTextureSet } from './pbrTextures';
+import { getNilachalTerrainElevation, isInsideLandmarkExclusion } from './landmarkExtension';
+import { buildLandmarksGroup } from './landmarksBuilder';
 
 export interface BuildingCollider {
   x: number;
@@ -100,8 +102,8 @@ export function buildGuwahatiEnvironment(
   const signalMeshes: SignalMeshGroup[] = [];
   const disposables: { dispose: () => void }[] = [];
 
-  // 1. Rich Assam valley terrain PBR plane subdivided to avoid single-quad depth interpolation artifacts
-  const terrainGeo = new THREE.PlaneGeometry(14000, 14000, 16, 16);
+  // 1. Rich Assam valley terrain PBR plane covering eastern Narengi through western Borjhar/Azara Airport
+  const terrainGeo = new THREE.PlaneGeometry(38000, 28000, 24, 24);
   const terrainMat = new THREE.MeshStandardMaterial({
     map: textures.terrain,
     normalMap: textures.terrainNormal,
@@ -112,7 +114,7 @@ export function buildGuwahatiEnvironment(
   });
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.rotation.x = -Math.PI / 2;
-  terrain.position.y = -0.08;
+  terrain.position.set(-8500, -0.08, -1800);
   terrain.receiveShadow = true;
   root.add(terrain);
   disposables.push(terrainGeo, terrainMat);
@@ -701,6 +703,7 @@ export function buildGuwahatiEnvironment(
       shape.lineTo(b.pts[i][0], -b.pts[i][1]);
     }
     shape.closePath();
+    if (isInsideLandmarkExclusion(b.cx, b.cz, 6)) continue;
     try {
       const geo = new THREE.ExtrudeGeometry(shape, { depth: b.h, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2);
@@ -835,6 +838,8 @@ export function buildGuwahatiEnvironment(
   const bambooTintPalette = [0xd8e6bd, 0xc2d89a, 0xe6f0cc];
 
   const isClearOfRoads = (x: number, z: number, minPad: number) => {
+    if (isInsideLandmarkExclusion(x, z, 10)) return false;
+    if (getNilachalTerrainElevation(x, z) > 1.2) return false;
     const m = network.findNearestRoad(x, z, 1);
     return !m || m.dist > m.road.w * 0.5 + minPad;
   };
@@ -1508,6 +1513,13 @@ export function buildGuwahatiEnvironment(
   disposables.push(signGantryPostGeo, signArmGeo, signBoardGeo);
 
   for (const lm of network.landmarks) {
+    if (
+      lm.id === 'kamakhya-temple' ||
+      lm.id === 'guwahati-railway-station' ||
+      lm.id === 'lgbi-airport'
+    ) {
+      continue;
+    }
     const match = network.findNearestRoad(lm.x, lm.z, 2);
     if (!match) continue;
     const grp = new THREE.Group();
@@ -1711,6 +1723,12 @@ export function buildGuwahatiEnvironment(
   routeBeacon.visible = false;
   root.add(routeBeacon);
   disposables.push(routeGeo, routeMat, beaconGeo, beaconMat);
+
+  // 9. Major Real-World Guwahati Landmarks (Kamakhya Temple, Railway Station, LGBI Airport)
+  const landmarksRes = buildLandmarksGroup(textures, disposables as (THREE.BufferGeometry | THREE.Material | THREE.Texture)[]);
+  root.add(landmarksRes.group);
+  for (const c of landmarksRes.colliders) colliders.push(c);
+  for (const em of landmarksRes.emissiveNightMats) buildingEmissiveMats.push(em);
 
   return {
     root,

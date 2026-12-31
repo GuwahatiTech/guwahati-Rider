@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import type { RouteResult } from '../game/types';
 import { getRoadNetwork } from '../world/roadNetwork';
+import { AIRPORT_RUNWAY_ANGLE, AIRPORT_RUNWAY_CENTER, AIRPORT_RUNWAY_LENGTH, AIRPORT_RUNWAY_WIDTH, STATION_POS } from '../world/landmarkExtension';
 
 interface MinimapProps {
   x: number;
@@ -72,6 +73,26 @@ export const Minimap: React.FC<MinimapProps> = ({
       ctx.stroke();
     }
 
+    // Guwahati Railway tracks & LGBI Airport runway overlays on minimap
+    ctx.save();
+    ctx.translate(half + (STATION_POS[0] + 42 - x) * scale, half + (STATION_POS[1] + 34 - z) * scale);
+    ctx.rotate(-0.08);
+    ctx.strokeStyle = 'rgba(218, 92, 82, 0.72)';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(-140 * scale, 0);
+    ctx.lineTo(140 * scale, 0);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.translate(half + (AIRPORT_RUNWAY_CENTER[0] - x) * scale, half + (AIRPORT_RUNWAY_CENTER[1] - z) * scale);
+    ctx.rotate(-AIRPORT_RUNWAY_ANGLE);
+    ctx.fillStyle = 'rgba(130, 152, 174, 0.75)';
+    ctx.fillRect(-AIRPORT_RUNWAY_WIDTH * scale * 0.5, -AIRPORT_RUNWAY_LENGTH * scale * 0.5, AIRPORT_RUNWAY_WIDTH * scale, AIRPORT_RUNWAY_LENGTH * scale);
+    ctx.restore();
+
     // Active GPS route polyline
     if (routePoints && routePoints.length >= 2) {
       ctx.strokeStyle = '#e8a33d';
@@ -88,14 +109,22 @@ export const Minimap: React.FC<MinimapProps> = ({
 
     // Nearby landmarks
     ctx.font = '600 9px "DM Sans", sans-serif';
-    ctx.fillStyle = 'rgba(243,239,230,0.75)';
     for (const lm of net.landmarks) {
       const mx = half + (lm.x - x) * scale;
       const my = half + (lm.z - z) * scale;
       if (mx < -10 || mx > size + 10 || my < -10 || my > size + 10) continue;
-      ctx.fillStyle = '#e8a33d';
+      const isMajor =
+        lm.id === 'kamakhya-temple' || lm.id === 'guwahati-railway-station' || lm.id === 'lgbi-airport';
+      ctx.fillStyle =
+        lm.id === 'kamakhya-temple'
+          ? '#ff7a3c'
+          : lm.id === 'guwahati-railway-station'
+            ? '#e35b5b'
+            : lm.id === 'lgbi-airport'
+              ? '#4db8ff'
+              : '#e8a33d';
       ctx.beginPath();
-      ctx.arc(mx, my, 2.5, 0, Math.PI * 2);
+      ctx.arc(mx, my, isMajor ? 3.8 : 2.5, 0, Math.PI * 2);
       ctx.fill();
     }
 
