@@ -6,12 +6,15 @@ import { isInsideLandmarkExclusion } from './landmarkExtension';
 import { getGuwahatiTerrainElevation, isInsideAnyWater } from './geographyData';
 import { buildLandmarksGroup } from './landmarksBuilder';
 import { buildHydrologyTerrainGroup, type HydrologyTerrainController } from './hydrologyTerrainBuilder';
+import {
+  RoadClearanceIndex,
+  getPolygonRadius,
+  type BuildingAuditEntry,
+  type BuildingColliderShape,
+  type BuildingValidationReport,
+} from './buildingPlacement';
 
-export interface BuildingCollider {
-  x: number;
-  z: number;
-  r: number;
-}
+export type BuildingCollider = BuildingColliderShape;
 
 export interface SignalMeshGroup {
   index: number;
@@ -43,6 +46,7 @@ export interface BuiltGuwahatiWorld {
   hydrology: HydrologyTerrainController;
   routeLineMesh: THREE.Mesh;
   routeBeacon: THREE.Mesh;
+  validationReport: BuildingValidationReport;
   dispose: () => void;
 }
 
@@ -104,6 +108,13 @@ export function buildGuwahatiEnvironment(
   const colliders: BuildingCollider[] = [];
   const signalMeshes: SignalMeshGroup[] = [];
   const disposables: { dispose: () => void }[] = [];
+  const roadClearance = new RoadClearanceIndex(network);
+  const auditIssues: BuildingAuditEntry[] = [];
+  let osmKeptDirect = 0;
+  let osmShifted = 0;
+  let osmExcluded = 0;
+  let proceduralExcluded = 0;
+  let poiExcluded = 0;
 
   // 1. Real Guwahati Geography: Multi-range Hills, Brahmaputra, Bharalu, Basistha, Deepor Beel,
   //    Umananda Island, Saraighat Rail-cum-Road Bridge & Fancy Bazaar <-> North Guwahati Ferry
@@ -113,7 +124,7 @@ export function buildGuwahatiEnvironment(
     disposables as (THREE.BufferGeometry | THREE.Material | THREE.Texture)[],
   );
   root.add(hydrology.group);
-  for (const c of hydrology.colliders) colliders.push(c);
+  for (const c of hydrology.colliders) colliders.push({ kind: 'circle', x: c.x, z: c.z, r: c.r });
   const riverWaterNormal: THREE.CanvasTexture | null = textures.waterNormal;
 
   // 2. Real OpenStreetMap PBR Road Ribbons + Interlocking Paver Footpaths + Flyovers + Dividers
@@ -636,17 +647,44 @@ export function buildGuwahatiEnvironment(
     parapetMat, sintexMat, awningMat, aoStripMat,
   );
 
-  // Real OpenStreetMap extruded footprints
-  for (const b of network.data.buildings) {
+  // Real OpenStreetMap extruded footprints (validated against ALL roads, divided 2+2 carriageways, flyovers, bridges, water & restricted zones)
+  for (let bIdx = 0; bIdx < network.data.buildings.length; bIdx++) {
+    const b = network.data.buildings[bIdx];
     if (b.pts.length < 3) continue;
+    const bId = `osm-bldg-${bIdx}`;
+    const res = roadClearance.resolveOsmPolygon(b.pts, b.cx, b.cz, 1.6, 9.0);
+    if (res.status === 'excluded') {
+      osmExcluded++;
+      auditIssues.push({
+        id: bId,
+        source: 'osm',
+        roadName: res.hit.roadName || 'environment',
+        penetration: Number(res.hit.penetration.toFixed(2)),
+        action: 'excluded',
+        detail: res.reason,
+      });
+      continue;
+    }
+    if (res.status === 'shifted') {
+      osmShifted++;
+      auditIssues.push({
+        id: bId,
+        source: 'osm',
+        roadName: res.hit.roadName,
+        penetration: Number(res.hit.penetration.toFixed(2)),
+        action: 'shifted',
+        detail: `shifted_${res.shiftDist.toFixed(1)}m`,
+      });
+    } else {
+      osmKeptDirect++;
+    }
+
     const shape = new THREE.Shape();
-    shape.moveTo(b.pts[0][0], -b.pts[0][1]);
-    for (let i = 1; i < b.pts.length; i++) {
-      shape.lineTo(b.pts[i][0], -b.pts[i][1]);
+    shape.moveTo(res.pts[0][0], -res.pts[0][1]);
+    for (let i = 1; i < res.pts.length; i++) {
+      shape.lineTo(res.pts[i][0], -res.pts[i][1]);
     }
     shape.closePath();
-    if (isInsideLandmarkExclusion(b.cx, b.cz, 6)) continue;
-    if (isInsideAnyWater(b.cx, b.cz, 4)) continue;
     try {
       const geo = new THREE.ExtrudeGeometry(shape, { depth: b.h, bevelEnabled: false });
       geo.rotateX(-Math.PI / 2);
@@ -664,19 +702,24 @@ export function buildGuwahatiEnvironment(
               ? assamHouseMat
               : residentialMat;
       const mesh = new THREE.Mesh(geo, mat);
-      const bElev = Math.max(0, getGuwahatiTerrainElevation(b.cx, b.cz));
-      if (bElev > 0.25) mesh.position.y = bElev - 0.35;
+      const baseY = roadClearance.getGroundedBaseY(res.pts, res.cx, res.cz);
+      if (baseY !== 0) mesh.position.y = baseY;
       mesh.castShadow = false;
       mesh.receiveShadow = true;
       root.add(mesh);
       disposables.push(geo);
 
-      let maxR = 4;
-      for (const [px, pz] of b.pts) {
-        const d = Math.hypot(px - b.cx, pz - b.cz);
-        if (d > maxR) maxR = d;
-      }
-      colliders.push({ x: b.cx, z: b.cz, r: Math.min(28, maxR * 0.82) });
+      const polyR = getPolygonRadius(res.cx, res.cz, res.pts);
+      colliders.push({
+        kind: 'polygon',
+        id: bId,
+        x: res.cx,
+        z: res.cz,
+        r: polyR,
+        pts: res.pts,
+        minY: baseY,
+        topY: baseY + b.h,
+      });
     } catch {
       // Skip degenerate OSM polygons
     }
@@ -786,8 +829,13 @@ export function buildGuwahatiEnvironment(
     if (isInsideLandmarkExclusion(x, z, 10)) return false;
     if (isInsideAnyWater(x, z, 10)) return false;
     if (getGuwahatiTerrainElevation(x, z) > 1.8) return false;
-    const m = network.findNearestRoad(x, z, 1);
-    return !m || m.dist > m.road.w * 0.5 + minPad;
+    return !roadClearance.checkPoint(x, z, minPad).overlaps;
+  };
+  const isBoxClearOfRoads = (x: number, z: number, yaw: number, halfX: number, halfZ: number, setbackPad: number) => {
+    if (isInsideLandmarkExclusion(x, z, Math.max(halfX, halfZ) + 4)) return false;
+    if (isInsideAnyWater(x, z, Math.max(halfX, halfZ) + 2)) return false;
+    if (getGuwahatiTerrainElevation(x, z) > 1.8) return false;
+    return !roadClearance.checkObb(x, z, yaw, halfX, halfZ, setbackPad).overlaps;
   };
 
   for (let rIdx = 0; rIdx < network.roads.length; rIdx++) {
@@ -868,11 +916,34 @@ export function buildGuwahatiEnvironment(
           const seed = hash2(ax + k * 7.1, az + side * 19.3);
           const depth = 9 + seed * 7.5;
           const width = 9.5 + hash2(bx + k, bz + side) * 8.5;
-          const offset = road.w * 0.5 + 4.9 + depth * 0.5 + seed * 2.8;
+          // Respect true effectiveWidth (incl. widened divided 2+2 carriageways), footpath & building setback!
+          const setbackBase = isMajor ? 5.2 : 3.8;
+          const offset = effW * 0.5 + setbackBase + depth * 0.5 + seed * 2.8;
           const px = ax + (bx - ax) * t + nx * side * offset;
           const pz = az + (bz - az) * t + nz * side * offset;
 
-          if (!isClearOfRoads(px, pz, depth * 0.48)) continue;
+          const bSetback = isMajor ? 2.4 : 1.4;
+          const obbHit = roadClearance.checkObb(px, pz, yaw, depth * 0.5, width * 0.5, bSetback);
+          if (
+            obbHit.overlaps ||
+            isInsideLandmarkExclusion(px, pz, Math.max(depth, width) * 0.5 + 4) ||
+            isInsideAnyWater(px, pz, Math.max(depth, width) * 0.5 + 2) ||
+            getGuwahatiTerrainElevation(px, pz) > 1.8
+          ) {
+            if (obbHit.overlaps && seed < 0.72) {
+              proceduralExcluded++;
+              if (auditIssues.length < 180) {
+                auditIssues.push({
+                  id: `proc-r${rIdx}-s${i}-k${k}-${side}`,
+                  source: 'procedural',
+                  roadName: obbHit.roadName,
+                  penetration: Number(obbHit.penetration.toFixed(2)),
+                  action: 'excluded',
+                });
+              }
+            }
+            continue;
+          }
 
           if (seed < 0.72) {
             const hRand = hash2(px, pz);
@@ -974,7 +1045,21 @@ export function buildGuwahatiEnvironment(
                   parkedBikeColors.push(new THREE.Color(awningPalette[Math.floor(seed * 200) % awningPalette.length]));
                 }
               }
-              colliders.push({ x: px, z: pz, r: Math.min(width, depth) * 0.46 });
+              const sinY = Math.sin(yaw);
+              const cosY = Math.cos(yaw);
+              colliders.push({
+                kind: 'obb',
+                id: `comm-r${rIdx}-s${i}-k${k}-${side}`,
+                x: px,
+                z: pz,
+                r: Math.hypot(depth * 0.5, width * 0.5),
+                halfX: depth * 0.5,
+                halfZ: width * 0.5,
+                cosY,
+                sinY,
+                minY: 0,
+                topY: h,
+              });
             } else if ((hRand > 0.34 || isMajor) && resMatrices.length < 780) {
               // Archetype 2: Multi-storey Residential Apartment with 3D balcony slabs + mumty + Sintex tank
               const h = isMajor ? 11 + hRand * 11 : 7.8 + hRand * 8.4;
@@ -1023,7 +1108,21 @@ export function buildGuwahatiEnvironment(
                 tmpMat.compose(tmpVec, tmpQuat, tmpScale);
                 tankMatrices.push(tmpMat.clone());
               }
-              colliders.push({ x: px, z: pz, r: Math.min(width, depth) * 0.46 });
+              const sinY = Math.sin(yaw);
+              const cosY = Math.cos(yaw);
+              colliders.push({
+                kind: 'obb',
+                id: `res-r${rIdx}-s${i}-k${k}-${side}`,
+                x: px,
+                z: pz,
+                r: Math.hypot(depth * 0.5, width * 0.5),
+                halfX: depth * 0.5,
+                halfZ: width * 0.5,
+                cosY,
+                sinY,
+                minY: 0,
+                topY: h,
+              });
             } else if (assamMatrices.length < 560) {
               // Archetype 3: Traditional Assamese house with Ikra trim + corrugated CGI hip roof
               const h = 4.5 + hRand * 2.8;
@@ -1048,24 +1147,53 @@ export function buildGuwahatiEnvironment(
               roofMatrices.push(tmpMat.clone());
               roofColors.push(new THREE.Color(cgiRoofPalette[Math.floor(hRand * 100) % cgiRoofPalette.length]));
 
-              colliders.push({ x: px, z: pz, r: Math.min(width, depth) * 0.46 });
+              const sinY = Math.sin(yaw);
+              const cosY = Math.cos(yaw);
+              colliders.push({
+                kind: 'obb',
+                id: `assam-r${rIdx}-s${i}-k${k}-${side}`,
+                x: px,
+                z: pz,
+                r: Math.hypot(depth * 0.5, width * 0.5),
+                halfX: depth * 0.5,
+                halfZ: width * 0.5,
+                cosY,
+                sinY,
+                minY: 0,
+                topY: h,
+              });
             }
 
-            // Second-row background infill building or lush tree behind road-facing row to eliminate empty grass plains
+            // Second-row background infill building (validated full OBB against ALL intersecting roads & given exact OBB collider)
             if (isMajor && seed < 0.62 && resMatrices.length < 780) {
               const bOff = offset + depth + 12 + hash2(px + 9, pz + 3) * 8;
               const bpx = ax + (bx - ax) * t + nx * side * bOff;
               const bpz = az + (bz - az) * t + nz * side * bOff;
-              if (isClearOfRoads(bpx, bpz, 8.5)) {
-                const bh = 9 + hash2(bpx, bpz) * 14;
-                const bw = 12 + hash2(bpx + 3, bpz) * 10;
-                const bd = 11 + hash2(bpx, bpz + 5) * 9;
+              const bh = 9 + hash2(bpx, bpz) * 14;
+              const bw = 12 + hash2(bpx + 3, bpz) * 10;
+              const bd = 11 + hash2(bpx, bpz + 5) * 9;
+              if (isBoxClearOfRoads(bpx, bpz, yaw, bd * 0.5, bw * 0.5, 2.4)) {
                 tmpQuat.setFromAxisAngle(upAxis, yaw);
                 tmpVec.set(bpx, bh * 0.5, bpz);
                 tmpScale.set(bd, bh, bw);
                 tmpMat.compose(tmpVec, tmpQuat, tmpScale);
                 resMatrices.push(tmpMat.clone());
                 resColors.push(new THREE.Color(resPalette[Math.floor(hRand * 140) % resPalette.length]));
+                colliders.push({
+                  kind: 'obb',
+                  id: `infill-r${rIdx}-s${i}-k${k}-${side}`,
+                  x: bpx,
+                  z: bpz,
+                  r: Math.hypot(bd * 0.5, bw * 0.5),
+                  halfX: bd * 0.5,
+                  halfZ: bw * 0.5,
+                  cosY: Math.cos(yaw),
+                  sinY: Math.sin(yaw),
+                  minY: 0,
+                  topY: bh,
+                });
+              } else {
+                proceduralExcluded++;
               }
             }
           } else if (seed >= 0.72 && seed < 0.87 && treeTrunkMatr.length < 1350) {
@@ -1163,16 +1291,18 @@ export function buildGuwahatiEnvironment(
             }
           }
 
-          // Low roadside tropical shrubs & wild grass tufts along avenues
+          // Low roadside tropical shrubs & wild grass tufts along avenues (strictly outside effectiveWidth!)
           if (isMajor && seed > 0.50 && seed < 0.82 && shrubMatr.length < 620) {
-            const sx = ax + (bx - ax) * t + nx * side * (road.w * 0.5 + 3.15);
-            const sz = az + (bz - az) * t + nz * side * (road.w * 0.5 + 3.15);
-            for (let sp = 0; sp < 2; sp++) {
-              tmpQuat.setFromAxisAngle(upAxis, yaw + sp * (Math.PI * 0.5));
-              tmpVec.set(sx, 0.78, sz);
-              tmpScale.set(1, 1, 1);
-              tmpMat.compose(tmpVec, tmpQuat, tmpScale);
-              shrubMatr.push(tmpMat.clone());
+            const sx = ax + (bx - ax) * t + nx * side * (effW * 0.5 + 3.25);
+            const sz = az + (bz - az) * t + nz * side * (effW * 0.5 + 3.25);
+            if (!roadClearance.checkPoint(sx, sz, 1.2).overlaps) {
+              for (let sp = 0; sp < 2; sp++) {
+                tmpQuat.setFromAxisAngle(upAxis, yaw + sp * (Math.PI * 0.5));
+                tmpVec.set(sx, 0.78, sz);
+                tmpScale.set(1, 1, 1);
+                tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                shrubMatr.push(tmpMat.clone());
+              }
             }
           }
           if (seed > 0.44 && seed < 0.94 && grassMatr.length < 950) {
@@ -1472,8 +1602,18 @@ export function buildGuwahatiEnvironment(
     const yaw = Math.atan2(-match.dirX, -match.dirZ);
     const sideX = match.dirZ;
     const sideZ = -match.dirX;
-    const edgeOffset = match.road.w * 0.5 + 1.4;
-    grp.position.set(match.x + sideX * edgeOffset, 0, match.z + sideZ * edgeOffset);
+    const effW = network.roadClassifications[match.roadIndex]?.effectiveWidth ?? match.road.w;
+    let edgeOffset = effW * 0.5 + 1.9;
+    let gx = match.x + sideX * edgeOffset;
+    let gz = match.z + sideZ * edgeOffset;
+    // Push gantry post cleanly outside intersecting or widened carriageways
+    for (let sTry = 0; sTry < 3; sTry++) {
+      if (!roadClearance.checkPoint(gx, gz, 0.8).overlaps) break;
+      edgeOffset += 1.5;
+      gx = match.x + sideX * edgeOffset;
+      gz = match.z + sideZ * edgeOffset;
+    }
+    grp.position.set(gx, 0, gz);
     grp.rotation.y = yaw;
 
     const post = new THREE.Mesh(signGantryPostGeo, poleMat);
@@ -1514,15 +1654,32 @@ export function buildGuwahatiEnvironment(
     pumpCanopyGeo, pumpFasciaGeo, pumpColGeo, pumpIslandGeo, pumpUnitGeo,
   );
 
-  for (const poi of network.data.pois) {
+  for (let pIdx = 0; pIdx < network.data.pois.length; pIdx++) {
+    const poi = network.data.pois[pIdx];
     const match = network.findNearestRoad(poi.x, poi.z, 1);
     if (!match) continue;
     const sideX = match.dirZ;
     const sideZ = -match.dirX;
+    const effW = network.roadClassifications[match.roadIndex]?.effectiveWidth ?? match.road.w;
+    const pYaw = Math.atan2(-match.dirX, -match.dirZ);
     if (poi.kind === 'bus_stop') {
+      const bx = match.x + sideX * (effW * 0.5 + 2.6);
+      const bz = match.z + sideZ * (effW * 0.5 + 2.6);
+      const hit = roadClearance.checkObb(bx, bz, pYaw, 1.25, 2.5, 0.7);
+      if (hit.overlaps || isInsideAnyWater(bx, bz, 2)) {
+        poiExcluded++;
+        auditIssues.push({
+          id: `bus-stop-${pIdx}`,
+          source: 'bus_stop',
+          roadName: hit.roadName,
+          penetration: Number(hit.penetration.toFixed(2)),
+          action: 'excluded',
+        });
+        continue;
+      }
       const grp = new THREE.Group();
-      grp.position.set(match.x + sideX * (match.road.w * 0.5 + 2.3), 0, match.z + sideZ * (match.road.w * 0.5 + 2.3));
-      grp.rotation.y = Math.atan2(-match.dirX, -match.dirZ);
+      grp.position.set(bx, 0, bz);
+      grp.rotation.y = pYaw;
       const roof = new THREE.Mesh(shelterRoofGeo, shelterRoofMat);
       roof.position.y = 2.54;
       grp.add(roof);
@@ -1539,9 +1696,29 @@ export function buildGuwahatiEnvironment(
       }
       root.add(grp);
     } else if (poi.kind === 'fuel') {
+      // Try preferred side first, then opposite side if crossing/flyover blocks the canopy
+      let fx = match.x - sideX * (effW * 0.5 + 9.4);
+      let fz = match.z - sideZ * (effW * 0.5 + 9.4);
+      let fHit = roadClearance.checkObb(fx, fz, pYaw, 4.8, 6.0, 2.0);
+      if (fHit.overlaps || isInsideAnyWater(fx, fz, 4)) {
+        fx = match.x + sideX * (effW * 0.5 + 9.4);
+        fz = match.z + sideZ * (effW * 0.5 + 9.4);
+        fHit = roadClearance.checkObb(fx, fz, pYaw, 4.8, 6.0, 2.0);
+      }
+      if (fHit.overlaps || isInsideAnyWater(fx, fz, 4) || isInsideLandmarkExclusion(fx, fz, 6)) {
+        poiExcluded++;
+        auditIssues.push({
+          id: `fuel-pump-${pIdx}`,
+          source: 'fuel',
+          roadName: fHit.roadName,
+          penetration: Number(fHit.penetration.toFixed(2)),
+          action: 'excluded',
+        });
+        continue;
+      }
       const grp = new THREE.Group();
-      grp.position.set(match.x - sideX * (match.road.w * 0.5 + 8.8), 0, match.z - sideZ * (match.road.w * 0.5 + 8.8));
-      grp.rotation.y = Math.atan2(-match.dirX, -match.dirZ);
+      grp.position.set(fx, 0, fz);
+      grp.rotation.y = pYaw;
       const canopy = new THREE.Mesh(pumpCanopyGeo, pumpWhiteMat);
       canopy.position.y = 4.6;
       grp.add(canopy);
@@ -1616,14 +1793,27 @@ export function buildGuwahatiEnvironment(
   for (let i = 0; i < signals.length; i++) {
     const s = signals[i];
     const m = network.findNearestRoad(s.x, s.z, 1);
-    const roadW = m ? m.road.w : 9.6;
-    const halfW = roadW * 0.5 + 1.2;
+    const roadW = m ? (network.roadClassifications[m.roadIndex]?.effectiveWidth ?? m.road.w) : 9.6;
+    const halfW = roadW * 0.5 + 1.4;
     const axX = s.axisX;
     const axZ = s.axisZ;
     const sideX = axZ;
     const sideZ = -axX;
-    addSignalPole(i, 'A', s.x + sideX * halfW - axX * 4.2, s.z + sideZ * halfW - axZ * 4.2, Math.atan2(-axX, -axZ));
-    addSignalPole(i, 'B', s.x - sideX * halfW + axX * 4.2, s.z - sideZ * halfW + axZ * 4.2, Math.atan2(-sideX, -sideZ));
+    const pushClear = (px: number, pz: number): [number, number] | null => {
+      let cx = px;
+      let cz = pz;
+      for (let step = 0; step < 5; step++) {
+        const h = roadClearance.checkPoint(cx, cz, 0.75);
+        if (!h.overlaps) return [cx, cz];
+        cx += h.pushX * (h.penetration + 0.5);
+        cz += h.pushZ * (h.penetration + 0.5);
+      }
+      return null;
+    };
+    const posA = pushClear(s.x + sideX * halfW - axX * 4.2, s.z + sideZ * halfW - axZ * 4.2);
+    const posB = pushClear(s.x - sideX * halfW + axX * 4.2, s.z - sideZ * halfW + axZ * 4.2);
+    if (posA) addSignalPole(i, 'A', posA[0], posA[1], Math.atan2(-axX, -axZ));
+    if (posB) addSignalPole(i, 'B', posB[0], posB[1], Math.atan2(-sideX, -sideZ));
 
     // Crisp zebra crossing stripes across approach lane
     const zYaw = Math.atan2(axX, axZ);
@@ -1677,6 +1867,16 @@ export function buildGuwahatiEnvironment(
   for (const em of landmarksRes.emissiveNightMats) buildingEmissiveMats.push(em);
   for (const em of hydrology.emissiveNightMats) buildingEmissiveMats.push(em);
 
+  const validationReport: BuildingValidationReport = {
+    osmTotal: network.data.buildings.length,
+    osmKeptDirect,
+    osmShifted,
+    osmExcluded,
+    proceduralExcluded,
+    poiExcluded,
+    issues: auditIssues,
+  };
+
   return {
     root,
     colliders,
@@ -1694,6 +1894,7 @@ export function buildGuwahatiEnvironment(
     hydrology,
     routeLineMesh,
     routeBeacon,
+    validationReport,
     dispose: () => {
       for (const d of disposables) d.dispose();
     },

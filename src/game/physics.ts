@@ -783,28 +783,14 @@ export function computeCompassLabel(headingDeg: number): string {
   return dirs[idx];
 }
 
-/**
- * Resolves circle-vs-circle collisions with smooth glancing-scrape sliding,
- * outward clearance margin (prevents sticking), and soft head-on rebound.
- */
-export function resolveObstacleCollision(
+function applyObstacleContactResponse(
   state: VehicleState,
-  radius: number,
-  obsX: number,
-  obsZ: number,
-  obsRadius: number,
+  nx: number,
+  nz: number,
+  penetration: number,
 ): boolean {
-  const dx = state.x - obsX;
-  const dz = state.z - obsZ;
-  const minDist = radius + obsRadius;
-  const distSq = dx * dx + dz * dz;
-  if (distSq >= minDist * minDist || distSq < 0.0001) return false;
-
-  const dist = Math.sqrt(distSq);
-  const nx = dx / dist;
-  const nz = dz / dist;
   // Tiny extra push margin prevents immediate re-penetration on the next frame
-  const push = minDist - dist + 0.03;
+  const push = penetration + 0.03;
   state.x += nx * push;
   state.z += nz * push;
 
@@ -846,3 +832,134 @@ export function resolveObstacleCollision(
 
   return true;
 }
+
+/**
+ * Resolves circle-vs-circle collisions with smooth glancing-scrape sliding,
+ * outward clearance margin (prevents sticking), and soft head-on rebound.
+ */
+export function resolveObstacleCollision(
+  state: VehicleState,
+  radius: number,
+  obsX: number,
+  obsZ: number,
+  obsRadius: number,
+): boolean {
+  const dx = state.x - obsX;
+  const dz = state.z - obsZ;
+  const minDist = radius + obsRadius;
+  const distSq = dx * dx + dz * dz;
+  if (distSq >= minDist * minDist || distSq < 0.0001) return false;
+
+  const dist = Math.sqrt(distSq);
+  return applyObstacleContactResponse(state, dx / dist, dz / dist, minDist - dist);
+}
+
+/**
+ * Exact vehicle-circle vs oriented-box (OBB) collision matching Three.js rotation.y = yaw
+ * and BoxGeometry(halfX*2, h, halfZ*2). Eliminates invisible circle overhangs into roads.
+ */
+export function resolveObbCollision(
+  state: VehicleState,
+  radius: number,
+  cx: number,
+  cz: number,
+  halfX: number,
+  halfZ: number,
+  cosY: number,
+  sinY: number,
+): boolean {
+  const wx = state.x - cx;
+  const wz = state.z - cz;
+  // World delta -> local box frame (local +X = (cosY, -sinY), local +Z = (sinY, cosY))
+  const lx = wx * cosY - wz * sinY;
+  const lz = wx * sinY + wz * cosY;
+
+  const clX = Math.max(-halfX, Math.min(halfX, lx));
+  const clZ = Math.max(-halfZ, Math.min(halfZ, lz));
+  const dlx = lx - clX;
+  const dlz = lz - clZ;
+  const distSq = dlx * dlx + dlz * dlz;
+
+  if (distSq > radius * radius) return false;
+
+  let nlx = 0;
+  let nlz = 0;
+  let pen = 0;
+  if (distSq > 0.00001) {
+    const dist = Math.sqrt(distSq);
+    nlx = dlx / dist;
+    nlz = dlz / dist;
+    pen = radius - dist;
+  } else {
+    // Center inside box -> push out along shortest axis
+    const px = halfX - Math.abs(lx);
+    const pz = halfZ - Math.abs(lz);
+    if (px < pz) {
+      nlx = lx >= 0 ? 1 : -1;
+      pen = px + radius;
+    } else {
+      nlz = lz >= 0 ? 1 : -1;
+      pen = pz + radius;
+    }
+  }
+
+  // Local normal -> world normal
+  const nx = nlx * cosY + nlz * sinY;
+  const nz = -nlx * sinY + nlz * cosY;
+  return applyObstacleContactResponse(state, nx, nz, pen);
+}
+
+/**
+ * Exact vehicle-circle vs closed 2D polygon building collision (matches real extruded OSM footprints).
+ */
+export function resolvePolygonCollision(
+  state: VehicleState,
+  radius: number,
+  pts: [number, number][],
+): boolean {
+  const n = pts.length;
+  if (n < 3) return false;
+
+  let inside = false;
+  let bestDistSq = Infinity;
+  let bestCx = pts[0][0];
+  let bestCz = pts[0][1];
+
+  for (let i = 0, j = n - 1; i < n; j = i++) {
+    const [xi, zi] = pts[i];
+    const [xj, zj] = pts[j];
+    if ((zi > state.z) !== (zj > state.z) && state.x < ((xj - xi) * (state.z - zi)) / (zj - zi + 1e-12) + xi) {
+      inside = !inside;
+    }
+    const ex = xj - xi;
+    const ez = zj - zi;
+    const lenSq = ex * ex + ez * ez || 1;
+    const t = Math.max(0, Math.min(1, ((state.x - xi) * ex + (state.z - zi) * ez) / lenSq));
+    const px = xi + ex * t;
+    const pz = zi + ez * t;
+    const dSq = (state.x - px) * (state.x - px) + (state.z - pz) * (state.z - pz);
+    if (dSq < bestDistSq) {
+      bestDistSq = dSq;
+      bestCx = px;
+      bestCz = pz;
+    }
+  }
+
+  if (!inside && bestDistSq >= radius * radius) return false;
+
+  const dist = Math.sqrt(bestDistSq);
+  let dx = state.x - bestCx;
+  let dz = state.z - bestCz;
+  if (dist < 0.0001) {
+    dx = 1;
+    dz = 0;
+  } else {
+    dx /= dist;
+    dz /= dist;
+  }
+  const nx = inside ? -dx : dx;
+  const nz = inside ? -dz : dz;
+  const pen = inside ? dist + radius : radius - dist;
+  return applyObstacleContactResponse(state, nx, nz, pen);
+}
+

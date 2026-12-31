@@ -25,11 +25,13 @@ import {
   isInBrahmaputra,
   isInDeeporBeel,
   isInMinorRiverChannel,
+  isInsideAnyWater,
   isOnSandbar,
   isOnUmanandaIsland,
   type RiverChannelSpec,
 } from './geographyData';
 import { isInsideLandmarkExclusion } from './landmarkExtension';
+import { RoadClearanceIndex } from './buildingPlacement';
 
 export interface HydrologyTerrainController {
   group: THREE.Group;
@@ -1043,26 +1045,28 @@ export function buildHydrologyTerrainGroup(
       metalness: 0.25,
     }),
   );
-  const ngPositions: [number, number][] = [];
+  const ngClearance = new RoadClearanceIndex(network);
+  const ngPlacements: { x: number; z: number; yaw: number; s: number }[] = [];
   for (let i = 0; i < 65; i++) {
     const wx = -11400 + hash2(i, 41) * 5900;
     const nBank = getBrahmaputraNorthZ(wx);
     const wz = nBank - 140 - hash2(i, 43) * 520;
     const wy = getGuwahatiTerrainElevation(wx, wz);
     if (wy > 6.5) continue;
-    const roadCheck = network.findNearestRoad(wx, wz, 1);
-    if (roadCheck && roadCheck.dist < 18) continue;
-    ngPositions.push([wx, wz]);
+    const s = 0.8 + hash2(i, 51) * 0.65;
+    const yaw = hash2(i, 53) * Math.PI;
+    if (ngClearance.checkObb(wx, wz, yaw, 5.75 * s, 4.4 * s, 3.0).overlaps) continue;
+    if (isInsideAnyWater(wx, wz, 8)) continue;
+    ngPlacements.push({ x: wx, z: wz, yaw, s });
   }
-  if (ngPositions.length > 0) {
-    const hInst = new THREE.InstancedMesh(ngHouseGeo, ngHouseMat, ngPositions.length);
-    const rfInst = new THREE.InstancedMesh(ngRoofGeo, ngRoofMat, ngPositions.length);
-    for (let i = 0; i < ngPositions.length; i++) {
-      const [wx, wz] = ngPositions[i];
+  if (ngPlacements.length > 0) {
+    const hInst = new THREE.InstancedMesh(ngHouseGeo, ngHouseMat, ngPlacements.length);
+    const rfInst = new THREE.InstancedMesh(ngRoofGeo, ngRoofMat, ngPlacements.length);
+    for (let i = 0; i < ngPlacements.length; i++) {
+      const { x: wx, z: wz, yaw, s } = ngPlacements[i];
       const wy = getGuwahatiTerrainElevation(wx, wz);
-      const s = 0.8 + hash2(i, 51) * 0.65;
       dObj.position.set(wx, Math.max(0, wy - 0.1), wz);
-      dObj.rotation.set(0, hash2(i, 53) * Math.PI, 0);
+      dObj.rotation.set(0, yaw, 0);
       dObj.scale.set(s, 0.85 + hash2(i, 55) * 0.45, s);
       dObj.updateMatrix();
       hInst.setMatrixAt(i, dObj.matrix);

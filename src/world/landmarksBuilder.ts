@@ -13,12 +13,9 @@ import {
 } from './landmarkExtension';
 import { LANDMARK_ANCHORS } from './roadNetwork';
 import type { PbrTextureSet } from './pbrTextures';
+import type { BuildingColliderShape } from './buildingPlacement';
 
-export interface LandmarkCollider {
-  x: number;
-  z: number;
-  r: number;
-}
+export type LandmarkCollider = BuildingColliderShape;
 
 export interface LandmarksBuildResult {
   group: THREE.Group;
@@ -309,7 +306,7 @@ function buildKamakhyaLandmark(
   plinth.castShadow = true;
   plinth.receiveShadow = true;
   tGroup.add(plinth);
-  colliders.push({ x: tx, z: tz + 2, r: 16 });
+  colliders.push({ kind: 'circle', id: 'lm-kamakhya', x: tx, z: tz + 2, r: 16 });
 
   // Main Garbhagriha octagonal/stepped base (sanctum)
   const sanctumBase = new THREE.Mesh(track(new THREE.CylinderGeometry(9.6, 10.6, 7.6, 12)), sandstoneMat);
@@ -555,9 +552,9 @@ function buildRailwayStationLandmark(
     return x;
   };
 
-  // Orient station gently parallel to the real E-W rail corridor between Station Rd and G.S. Road
+  // Orient station gently parallel to the real E-W rail corridor, positioned cleanly south of Guwahati Station Forecourt
   const root = new THREE.Group();
-  root.position.set(STATION_POS[0] + 24, 0.05, STATION_POS[1] + 6);
+  root.position.set(STATION_POS[0] + 24, 0.05, STATION_POS[1] + 20);
   root.rotation.y = 0.08;
   g.add(root);
 
@@ -584,7 +581,19 @@ function buildRailwayStationLandmark(
   mainHall.castShadow = true;
   mainHall.receiveShadow = true;
   root.add(mainHall);
-  colliders.push({ x: STATION_POS[0] + 24, z: STATION_POS[1] - 18, r: 22 });
+  colliders.push({
+    kind: 'obb',
+    id: 'lm-station',
+    x: STATION_POS[0] + 24,
+    z: STATION_POS[1] - 4,
+    r: Math.hypot(59, 11),
+    halfX: 59,
+    halfZ: 11,
+    cosY: Math.cos(0.08),
+    sinY: Math.sin(0.08),
+    minY: 0,
+    topY: 14,
+  });
 
   // Maroon horizontal heritage plinth & cornice bands
   const baseBand = new THREE.Mesh(track(new THREE.BoxGeometry(119, 3.0, 22.8)), maroonMat);
@@ -908,7 +917,7 @@ function buildAirportLandmark(
   termMain.castShadow = true;
   termMain.receiveShadow = true;
   root.add(termMain);
-  colliders.push({ x: AIRPORT_POS[0], z: AIRPORT_POS[1], r: 30 });
+  colliders.push({ kind: 'circle', id: 'lm-airport', x: AIRPORT_POS[0], z: AIRPORT_POS[1], r: 30 });
 
   // Vertical steel facade mullions along departure (east +X) & airside (west -X) glass walls
   for (let mz = -118; mz <= 118; mz += 14) {

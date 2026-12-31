@@ -5,6 +5,8 @@ import {
   computeHeadingDeg,
   createVehicleState,
   resolveObstacleCollision,
+  resolveObbCollision,
+  resolvePolygonCollision,
   stepVehiclePhysics,
   type VehicleState,
 } from './physics';
@@ -958,16 +960,26 @@ export class GameEngine {
       });
       this.totalExploredKm += (this.state.distanceMeters - prevDist) / 1000;
 
-      // Building collisions
+      // Building collisions (exact polygon / OBB matching visible geometry + elevation respect for flyovers!)
       const vehR = this.currentVehicleSpec.width * 0.55;
       for (let i = 0; i < this.world.colliders.length; i++) {
         const c = this.world.colliders[i];
-        if (Math.abs(c.x - this.state.x) > 36 || Math.abs(c.z - this.state.z) > 36) continue;
-        if (resolveObstacleCollision(this.state, vehR, c.x, c.z, c.r)) {
-          if (this.state.collidedSpeedDrop > 2.8) {
-            this.shakeTrauma = Math.min(0.65, this.shakeTrauma + Math.min(0.38, this.state.collidedSpeedDrop * 0.03));
-            this.audio.playImpact(this.state.collidedSpeedDrop / 20);
-          }
+        const broadR = c.r + vehR + 2;
+        if (Math.abs(c.x - this.state.x) > broadR || Math.abs(c.z - this.state.z) > broadR) continue;
+        // Skip ground-level buildings when driving overhead on an elevated flyover/bridge deck
+        if (c.topY !== undefined && this.state.y > c.topY + 1.0) continue;
+        if (c.minY !== undefined && this.state.y < c.minY - 4.0) continue;
+        let hit = false;
+        if (c.kind === 'obb') {
+          hit = resolveObbCollision(this.state, vehR, c.x, c.z, c.halfX, c.halfZ, c.cosY, c.sinY);
+        } else if (c.kind === 'polygon') {
+          hit = resolvePolygonCollision(this.state, vehR, c.pts);
+        } else {
+          hit = resolveObstacleCollision(this.state, vehR, c.x, c.z, c.r);
+        }
+        if (hit && this.state.collidedSpeedDrop > 2.8) {
+          this.shakeTrauma = Math.min(0.65, this.shakeTrauma + Math.min(0.38, this.state.collidedSpeedDrop * 0.03));
+          this.audio.playImpact(this.state.collidedSpeedDrop / 20);
         }
       }
 
@@ -1351,6 +1363,7 @@ export class GameEngine {
     this.vehicleRig.root.position.set(this.state.x, this.state.y, this.state.z);
     this.vehicleRig.root.rotation.y = this.state.yaw;
     this.traffic.initAround(x, z, this.settings.trafficDensity);
+    this.sky.mesh.position.set(x, 0, z);
     this.updateCamera(1, true);
     this.renderer.render(this.scene, this.camera);
     this.emitHud();
