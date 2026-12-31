@@ -612,19 +612,25 @@ export function resolveMedianCollision(
           nz = m.dirX;
         }
 
-        const pen = minSep - dist;
+        const pen = minSep - dist + 0.04;
         state.x += nx * pen;
         state.z += nz * pen;
 
-        // Damp perpendicular velocity smoothly so glancing scrapes deflect instead of sticking
+        // Damp perpendicular velocity & gently deflect nose away so glancing scrapes slide cleanly instead of sticking
         const fwdX = -Math.sin(state.yaw);
         const fwdZ = -Math.cos(state.yaw);
-        const intoDot = -(fwdX * nx + fwdZ * nz);
-        if (Math.abs(state.speed) > 0.6 && intoDot > 0.05) {
-          const drop = Math.abs(state.speed) * Math.min(0.45, intoDot * 0.55);
+        const motionSign = state.speed >= 0 ? 1 : -1;
+        const intoDot = -(fwdX * motionSign * nx + fwdZ * motionSign * nz);
+        if (Math.abs(state.speed) > 0.6 && intoDot > 0.03) {
+          const drop = Math.abs(state.speed) * Math.min(0.36, intoDot * 0.44);
           state.speed -= Math.sign(state.speed) * drop;
           maxDrop = Math.max(maxDrop, drop);
-          state.damageRatio = Math.min(1, state.damageRatio + drop * 0.003);
+          state.damageRatio = Math.min(1, state.damageRatio + drop * 0.0026);
+          const cross = fwdX * nz - fwdZ * nx;
+          state.yaw += Math.sign(cross) * Math.min(0.038, intoDot * 0.065 * Math.min(1, Math.abs(state.speed) / 6));
+          if ('yawVel' in state && typeof state.yawVel === 'number') {
+            state.yawVel *= 0.45;
+          }
         }
         hit = true;
       }

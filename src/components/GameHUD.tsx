@@ -65,6 +65,7 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   onShiftGear,
   onTouchChange,
 }) => {
+  const touchSteerRef = React.useRef({ left: false, right: false });
   const compass = computeCompassLabel(hud.headingDeg);
   const camLabel = hud.cameraMode === 'chase' ? 'Chase' : hud.cameraMode === 'cockpit' ? 'Cockpit' : 'Free';
 
@@ -223,11 +224,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               aria-label="Steer left"
               onPointerDown={(e) => {
                 e.currentTarget.setPointerCapture?.(e.pointerId);
-                onTouchChange({ steer: 1 });
+                touchSteerRef.current.left = true;
+                onTouchChange({ steer: touchSteerRef.current.right ? 0 : 1 });
               }}
-              onPointerUp={() => onTouchChange({ steer: 0 })}
-              onPointerCancel={() => onTouchChange({ steer: 0 })}
-              onLostPointerCapture={() => onTouchChange({ steer: 0 })}
+              onPointerUp={() => {
+                touchSteerRef.current.left = false;
+                onTouchChange({ steer: touchSteerRef.current.right ? -1 : 0 });
+              }}
+              onPointerCancel={() => {
+                touchSteerRef.current.left = false;
+                onTouchChange({ steer: touchSteerRef.current.right ? -1 : 0 });
+              }}
+              onLostPointerCapture={() => {
+                touchSteerRef.current.left = false;
+                onTouchChange({ steer: touchSteerRef.current.right ? -1 : 0 });
+              }}
               className="hud-panel w-12 h-12 rounded-md flex items-center justify-center text-[#f3efe6] active:bg-[#e8a33d] active:text-[#0e1215] touch-none select-none"
             >
               <ChevronLeft className="w-6 h-6" />
@@ -237,11 +248,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               aria-label="Steer right"
               onPointerDown={(e) => {
                 e.currentTarget.setPointerCapture?.(e.pointerId);
-                onTouchChange({ steer: -1 });
+                touchSteerRef.current.right = true;
+                onTouchChange({ steer: touchSteerRef.current.left ? 0 : -1 });
               }}
-              onPointerUp={() => onTouchChange({ steer: 0 })}
-              onPointerCancel={() => onTouchChange({ steer: 0 })}
-              onLostPointerCapture={() => onTouchChange({ steer: 0 })}
+              onPointerUp={() => {
+                touchSteerRef.current.right = false;
+                onTouchChange({ steer: touchSteerRef.current.left ? 1 : 0 });
+              }}
+              onPointerCancel={() => {
+                touchSteerRef.current.right = false;
+                onTouchChange({ steer: touchSteerRef.current.left ? 1 : 0 });
+              }}
+              onLostPointerCapture={() => {
+                touchSteerRef.current.right = false;
+                onTouchChange({ steer: touchSteerRef.current.left ? 1 : 0 });
+              }}
               className="hud-panel w-12 h-12 rounded-md flex items-center justify-center text-[#f3efe6] active:bg-[#e8a33d] active:text-[#0e1215] touch-none select-none"
             >
               <ChevronRight className="w-6 h-6" />

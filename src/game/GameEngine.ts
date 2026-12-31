@@ -221,6 +221,9 @@ export class GameEngine {
   private readonly camTarget = new THREE.Vector3();
   private readonly tmpVec = new THREE.Vector3();
   private readonly tmpLook = new THREE.Vector3();
+  private camYaw = 0;
+  private camRoll = 0;
+  private camPitch = 0;
 
   private frameId = 0;
   private disposed = false;
@@ -230,6 +233,7 @@ export class GameEngine {
   private indTimer = 0;
   private indPhaseOn = false;
   private shakeTrauma = 0;
+  private shakePhase = 0;
   private totalExploredKm = 0;
 
   private readonly handleResizeBound: () => void;
@@ -564,10 +568,22 @@ export class GameEngine {
       this.state.yaw = Math.atan2(-match.dirX, -match.dirZ);
     }
     this.state.speed = 0;
+    this.state.steerAngle = 0;
+    this.state.throttleSmoothed = 0;
+    this.state.brakeSmoothed = 0;
+    this.state.steerInputSmoothed = 0;
+    this.state.yawVel = 0;
+    this.state.longAccelSmoothed = 0;
+    this.state.latAccelSmoothed = 0;
+    this.state.pitchVel = 0;
+    this.state.rollVel = 0;
+    this.state.verticalVel = 0;
+    this.state.shiftTimer = 0;
     this.state.damageRatio = 0;
     this.state.fuelRatio = 1;
     this.state.pitch = 0;
     this.state.roll = 0;
+    this.shakeTrauma = 0;
     this.updateCamera(1, true);
     this.emitHud();
   }
@@ -749,16 +765,21 @@ export class GameEngine {
     if (this.keys.has('Space')) handbrake = true;
     if (this.keys.has('KeyH')) horn = true;
 
-    // Optional Gamepad API support
+    // Optional Gamepad API support with rescaled deadzone & gentle center curve
     const pads = navigator.getGamepads?.();
     const pad = pads?.[0];
     if (pad) {
-      const rt = pad.buttons[7]?.value || 0;
-      const lt = pad.buttons[6]?.value || 0;
-      if (rt > 0.08) throttle = Math.max(throttle, rt);
-      if (lt > 0.08) brake = Math.max(brake, lt);
-      const ax = pad.axes[0] || 0;
-      if (Math.abs(ax) > 0.14) steer -= ax;
+      const rtRaw = pad.buttons[7]?.value || 0;
+      const ltRaw = pad.buttons[6]?.value || 0;
+      if (rtRaw > 0.06) throttle = Math.max(throttle, (rtRaw - 0.06) / 0.94);
+      if (ltRaw > 0.06) brake = Math.max(brake, (ltRaw - 0.06) / 0.94);
+      const axRaw = pad.axes[0] || 0;
+      const deadzone = 0.12;
+      if (Math.abs(axRaw) > deadzone) {
+        const norm = (Math.abs(axRaw) - deadzone) / (1 - deadzone);
+        const curved = Math.sign(axRaw) * (0.6 * norm + 0.4 * norm * norm);
+        steer -= curved;
+      }
       if (pad.buttons[0]?.pressed) handbrake = true;
       if (pad.buttons[1]?.pressed) horn = true;
     }
@@ -851,8 +872,8 @@ export class GameEngine {
         const c = this.world.colliders[i];
         if (Math.abs(c.x - this.state.x) > 36 || Math.abs(c.z - this.state.z) > 36) continue;
         if (resolveObstacleCollision(this.state, vehR, c.x, c.z, c.r)) {
-          if (this.state.collidedSpeedDrop > 2.2) {
-            this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.45);
+          if (this.state.collidedSpeedDrop > 2.8) {
+            this.shakeTrauma = Math.min(0.65, this.shakeTrauma + Math.min(0.38, this.state.collidedSpeedDrop * 0.03));
             this.audio.playImpact(this.state.collidedSpeedDrop / 20);
           }
         }
@@ -860,8 +881,8 @@ export class GameEngine {
 
       // Physical central road divider collisions (never lets player drive across solid medians!)
       const medianHit = resolveMedianCollision(this.state, vehR, this.network.medianIndex);
-      if (medianHit.hit && medianHit.scrapeSpeed > 1.4) {
-        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.35);
+      if (medianHit.hit && medianHit.scrapeSpeed > 2.2) {
+        this.shakeTrauma = Math.min(0.55, this.shakeTrauma + Math.min(0.28, medianHit.scrapeSpeed * 0.026));
         this.audio.playImpact(medianHit.scrapeSpeed / 22);
       }
 
@@ -959,8 +980,9 @@ export class GameEngine {
       (this.rainLines.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
     }
 
-    // 6. Camera choreography
-    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.2);
+    // 6. Camera choreography (calm decay, low-frequency impact jolt)
+    this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.8);
+    if (this.shakeTrauma > 0.001) this.shakePhase += dt * 28;
     this.updateCamera(dt, false);
 
     // 7. Flowing Brahmaputra river ripples, drifting atmospheric sky dome & route beacon rotation
@@ -998,7 +1020,10 @@ export class GameEngine {
   private updateCamera(dt: number, snap: boolean): void {
     const fwdX = -Math.sin(this.state.yaw);
     const fwdZ = -Math.cos(this.state.yaw);
-    const damp = snap ? 1 : 1 - Math.exp(-7.5 * dt);
+    const dampPos = snap ? 1 : 1 - Math.exp(-8.5 * dt);
+    const dampTarget = snap ? 1 : 1 - Math.exp(-10.5 * dt);
+    // Shortest-angle wrap-safe yaw follow prevents jumps when crossing ±PI
+    const wrapDelta = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
 
     if (this.mode === 'title') {
       // Frame the hero vehicle & Beltola College Road clearly on the right 2/3 of the screen,
@@ -1019,6 +1044,7 @@ export class GameEngine {
         this.state.y + (cat === 'bus' ? 2.1 : 1.5),
         this.state.z + fwdZ * 22 - rightZ * 3.8,
       );
+      this.camYaw = this.state.yaw;
       this.camera.position.lerp(this.tmpVec, snap ? 1 : 1 - Math.exp(-3.0 * dt));
       this.camera.lookAt(this.tmpLook);
       return;
@@ -1028,18 +1054,31 @@ export class GameEngine {
       const [ox, oy, oz] = this.currentVehicleSpec.cockpitEyeOffset;
       const cosY = Math.cos(this.state.yaw);
       const sinY = Math.sin(this.state.yaw);
+      const isBike = this.currentVehicleSpec.category === 'motorcycle';
+      const eyeDamp = snap ? 1 : 1 - Math.exp(-10 * dt);
+      // Smoothly stabilized horizon — eliminates jittery pitch amplification & harsh shake inside cabin
+      this.camPitch += (this.state.pitch * 0.85 - this.camPitch) * eyeDamp;
+      this.camRoll += ((isBike ? this.state.roll * 0.35 : this.state.roll * 0.12) - this.camRoll) * eyeDamp;
+      const shakeJolt = this.shakeTrauma * this.shakeTrauma * 0.045;
       this.camera.position.set(
         this.state.x + ox * cosY + oz * sinY,
-        this.state.y + oy,
+        this.state.y + oy + (shakeJolt ? Math.sin(this.shakePhase) * shakeJolt : 0),
         this.state.z - ox * sinY + oz * cosY,
       );
-      const lookDrop = this.currentVehicleSpec.category === 'bus' ? 1.15 : 0.8;
+      const lookDrop = this.currentVehicleSpec.category === 'bus' ? 1.1 : this.currentVehicleSpec.category === 'truck' ? 0.95 : 0.78;
       this.tmpLook.set(
-        this.camera.position.x + fwdX * 36,
-        this.camera.position.y - lookDrop + this.state.pitch * 4,
-        this.camera.position.z + fwdZ * 36,
+        this.camera.position.x + fwdX * 38,
+        this.camera.position.y - lookDrop + this.camPitch * 1.6,
+        this.camera.position.z + fwdZ * 38,
       );
+      this.camera.up.set(0, 1, 0);
       this.camera.lookAt(this.tmpLook);
+      this.camera.rotation.z += this.camRoll;
+      this.camYaw = this.state.yaw;
+      if (Math.abs(this.camera.fov - 60) > 0.1) {
+        this.camera.fov += (60 - this.camera.fov) * (snap ? 1 : 1 - Math.exp(-4.5 * dt));
+        this.camera.updateProjectionMatrix();
+      }
     } else if (this.cameraMode === 'orbit') {
       const ang = this.state.yaw + this.orbitYaw;
       const cat = this.currentVehicleSpec.category;
@@ -1052,41 +1091,70 @@ export class GameEngine {
         this.state.y + (cat === 'bus' || isHeavyTruck ? 2.7 : 1.8) + Math.sin(this.orbitPitch) * dist,
         this.state.z + Math.cos(ang) * Math.cos(this.orbitPitch) * dist,
       );
-      this.camPos.lerp(this.tmpVec, damp);
+      this.camPos.lerp(this.tmpVec, dampPos);
       this.tmpLook.set(this.state.x, this.state.y + lookY, this.state.z);
-      this.camTarget.lerp(this.tmpLook, damp);
+      this.camTarget.lerp(this.tmpLook, dampTarget);
+      this.camera.up.set(0, 1, 0);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camTarget);
+      this.camYaw = this.state.yaw;
     } else {
-      // Dynamic Third-Person Chase Camera with speed FOV widening
+      // Smooth Arcing Third-Person Chase Camera (lags yaw smoothly so turns feel fluid, never snaps or cuts chord)
       const cat = this.currentVehicleSpec.category;
       const style = this.currentVehicleSpec.bodyStyle;
       const isHeavyTruck = style === 'heavy_truck';
       const isCoach = style === 'intercity_coach';
-      const backDist = cat === 'motorcycle' ? 5.6 : cat === 'auto' ? 6.2 : isCoach ? 15.8 : cat === 'bus' ? 14.5 : isHeavyTruck ? 13.8 : cat === 'truck' ? 9.8 : 7.8;
-      const height = cat === 'motorcycle' ? 2.5 : cat === 'auto' ? 2.85 : isCoach ? 5.6 : cat === 'bus' ? 5.1 : isHeavyTruck ? 5.3 : cat === 'truck' ? 3.9 : 3.2;
-      const lookY = isCoach ? 2.2 : cat === 'bus' ? 1.95 : isHeavyTruck ? 2.05 : cat === 'truck' ? 1.55 : 1.25;
-      this.tmpVec.set(
-        this.state.x - fwdX * backDist,
-        this.state.y + height,
-        this.state.z - fwdZ * backDist,
-      );
-      this.camPos.lerp(this.tmpVec, damp);
-      this.tmpLook.set(this.state.x + fwdX * 10, this.state.y + lookY, this.state.z + fwdZ * 10);
-      this.camTarget.lerp(this.tmpLook, damp);
+      const speedAbs = Math.abs(this.state.speed);
+      const speedFactor = Math.min(1, speedAbs / 32);
 
-      // Trauma shake on hard impact
-      const shake = this.shakeTrauma * this.shakeTrauma * 0.45;
+      const baseBack = cat === 'motorcycle' ? 5.5 : cat === 'auto' ? 6.1 : isCoach ? 15.6 : cat === 'bus' ? 14.2 : isHeavyTruck ? 13.6 : cat === 'truck' ? 9.6 : 7.6;
+      const backDist = baseBack + speedFactor * (cat === 'bus' || isHeavyTruck ? 1.6 : 1.15);
+      const height = cat === 'motorcycle' ? 2.45 : cat === 'auto' ? 2.8 : isCoach ? 5.5 : cat === 'bus' ? 5.0 : isHeavyTruck ? 5.2 : cat === 'truck' ? 3.85 : 3.15;
+      const lookY = isCoach ? 2.15 : cat === 'bus' ? 1.9 : isHeavyTruck ? 2.0 : cat === 'truck' ? 1.5 : 1.25;
+
+      // Smoothly trail vehicle heading; slower in reverse so backing up stays readable
+      const yawRate = this.state.speed < -0.5 ? 2.8 : cat === 'bus' || isHeavyTruck ? 4.4 : 5.8 + speedFactor * 1.4;
+      const yawDamp = snap ? 1 : 1 - Math.exp(-yawRate * dt);
+      this.camYaw += wrapDelta(this.camYaw, this.state.yaw) * yawDamp;
+
+      const camFwdX = -Math.sin(this.camYaw);
+      const camFwdZ = -Math.cos(this.camYaw);
+
+      this.tmpVec.set(
+        this.state.x - camFwdX * backDist,
+        this.state.y + height,
+        this.state.z - camFwdZ * backDist,
+      );
+      if (snap) {
+        this.camPos.copy(this.tmpVec);
+      } else {
+        // Horizontal tracks crisply along arc while vertical glides smoothly over bridge/road transitions
+        this.camPos.x += (this.tmpVec.x - this.camPos.x) * (1 - Math.exp(-12 * dt));
+        this.camPos.z += (this.tmpVec.z - this.camPos.z) * (1 - Math.exp(-12 * dt));
+        this.camPos.y += (this.tmpVec.y - this.camPos.y) * (1 - Math.exp(-6.5 * dt));
+      }
+
+      const lookAhead = 8 + speedFactor * 4.5;
+      this.tmpLook.set(
+        this.state.x + camFwdX * lookAhead,
+        this.state.y + lookY,
+        this.state.z + camFwdZ * lookAhead,
+      );
+      this.camTarget.lerp(this.tmpLook, dampTarget);
+
+      // Soft low-frequency sinusoidal bump on hard impacts only (no harsh random buzz!)
+      const shake = this.shakeTrauma * this.shakeTrauma * 0.16;
+      this.camera.up.set(0, 1, 0);
       this.camera.position.set(
-        this.camPos.x + (shake ? (Math.random() - 0.5) * shake : 0),
-        this.camPos.y + (shake ? (Math.random() - 0.5) * shake : 0),
+        this.camPos.x + (shake ? Math.sin(this.shakePhase * 1.15) * shake : 0),
+        this.camPos.y + (shake ? Math.cos(this.shakePhase * 0.9) * shake * 0.65 : 0),
         this.camPos.z,
       );
       this.camera.lookAt(this.camTarget);
 
-      const targetFov = 58 + Math.min(14, Math.abs(this.state.speed) * 0.34);
-      if (Math.abs(this.camera.fov - targetFov) > 0.1) {
-        this.camera.fov += (targetFov - this.camera.fov) * (1 - Math.exp(-5 * dt));
+      const targetFov = 56 + Math.min(8.5, speedAbs * 0.22);
+      if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+        this.camera.fov += (targetFov - this.camera.fov) * (snap ? 1 : 1 - Math.exp(-3.2 * dt));
         this.camera.updateProjectionMatrix();
       }
     }

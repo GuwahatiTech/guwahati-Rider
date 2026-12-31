@@ -230,3 +230,159 @@ test('all four-wheel+ vehicles use Indian right-hand-drive (+X) cockpit seat off
     assert.ok(spec.cockpitEyeOffset[0] > 0.25, `expected RHD +X offset for ${spec.id}`);
   }
 });
+
+test('progressive acceleration ramps smoothly without frame-1 jerk spikes', () => {
+  const spec = getVehicleById('kamrup-hatch');
+  let st = createVehicleState(0, 0.06, 0, 0);
+  const dt = 1 / 60;
+  const frame1 = stepVehiclePhysics(st, spec, { throttle: 1, brake: 0, steer: 0, handbrake: false }, dt, {
+    transmission: 'auto',
+    weather: 'clear',
+    onRoad: true,
+    targetGroundY: 0.06,
+  });
+  const firstFrameAccel = frame1.speed / dt;
+  assert.ok(firstFrameAccel > 0.05 && firstFrameAccel < spec.accelMs2 * 0.4, `expected gentle progressive launch, got ${firstFrameAccel.toFixed(2)} m/s^2`);
+
+  st = frame1;
+  for (let i = 0; i < 45; i++) {
+    st = stepVehiclePhysics(st, spec, { throttle: 1, brake: 0, steer: 0, handbrake: false }, dt, {
+      transmission: 'auto',
+      weather: 'clear',
+      onRoad: true,
+      targetGroundY: 0.06,
+    });
+  }
+  assert.ok(st.throttleSmoothed > 0.9, `expected throttle to build near full, got ${st.throttleSmoothed.toFixed(2)}`);
+  assert.ok(st.speed > 2.5, `expected smooth acceleration after 0.75s, got ${st.speed.toFixed(2)} m/s`);
+});
+
+test('delta-time physics stays consistent across 30 fps, 60 fps, and 120 fps', () => {
+  const spec = getVehicleById('brahmaputra-sedan');
+  const runAtFps = (fps: number) => {
+    let st = createVehicleState(0, 0.06, 0, 0);
+    const dt = 1 / fps;
+    for (let i = 0; i < fps * 3; i++) {
+      const steer = i > fps && i < fps * 2 ? 0.55 : 0;
+      st = stepVehiclePhysics(st, spec, { throttle: 0.85, brake: 0, steer, handbrake: false }, dt, {
+        transmission: 'auto',
+        weather: 'clear',
+        onRoad: true,
+        targetGroundY: 0.06,
+      });
+    }
+    return st;
+  };
+  const s30 = runAtFps(30);
+  const s60 = runAtFps(60);
+  const s120 = runAtFps(120);
+  assert.ok(Math.abs(s30.speed - s60.speed) < 0.35, `30 vs 60 speed drift too large: ${s30.speed.toFixed(2)} vs ${s60.speed.toFixed(2)}`);
+  assert.ok(Math.abs(s60.speed - s120.speed) < 0.2, `60 vs 120 speed drift too large: ${s60.speed.toFixed(2)} vs ${s120.speed.toFixed(2)}`);
+  assert.ok(Math.abs(s30.yaw - s60.yaw) < 0.04, `30 vs 60 yaw drift too large: ${s30.yaw.toFixed(3)} vs ${s60.yaw.toFixed(3)}`);
+  assert.ok(Math.abs(s60.distanceMeters - s120.distanceMeters) < 0.4, `60 vs 120 distance drift too large`);
+});
+
+test('braking distance scales realistically with vehicle weight (hatch < suv < bus < heavy truck)', () => {
+  const measureStopDist = (id: string) => {
+    const spec = getVehicleById(id);
+    let st = createVehicleState(0, 0.06, 0, 0);
+    st.speed = 60 / 3.6; // 60 km/h
+    for (let i = 0; i < 600 && st.speed > 0.05; i++) {
+      st = stepVehiclePhysics(st, spec, { throttle: 0, brake: 1, steer: 0, handbrake: false }, 1 / 60, {
+        transmission: 'auto',
+        weather: 'clear',
+        onRoad: true,
+        targetGroundY: 0.06,
+      });
+    }
+    return st.distanceMeters;
+  };
+  const hatch = measureStopDist('kamrup-hatch');
+  const suv = measureStopDist('kaziranga-suv');
+  const bus = measureStopDist('assam-city-bus');
+  const heavy = measureStopDist('nh27-heavy-truck');
+  assert.ok(hatch < suv, `expected hatch (${hatch.toFixed(1)}m) < suv (${suv.toFixed(1)}m)`);
+  assert.ok(suv < bus, `expected suv (${suv.toFixed(1)}m) < bus (${bus.toFixed(1)}m)`);
+  assert.ok(bus < heavy, `expected bus (${bus.toFixed(1)}m) < heavy truck (${heavy.toFixed(1)}m)`);
+});
+
+test('steering attenuates at high speed and self-centers smoothly when released', () => {
+  const spec = getVehicleById('kamrup-hatch');
+  const runTurn = (speedMs: number) => {
+    let st = createVehicleState(0, 0.06, 0, 0);
+    st.speed = speedMs;
+    for (let i = 0; i < 45; i++) {
+      st = stepVehiclePhysics(st, spec, { throttle: 0.4, brake: 0, steer: 1, handbrake: false }, 1 / 60, {
+        transmission: 'auto',
+        weather: 'clear',
+        onRoad: true,
+        targetGroundY: 0.06,
+      });
+    }
+    return st;
+  };
+  const lowSpeed = runTurn(6);
+  const highSpeed = runTurn(28);
+  assert.ok(highSpeed.steerAngle < lowSpeed.steerAngle * 0.45, `expected high-speed steer attenuation (${highSpeed.steerAngle.toFixed(3)} vs ${lowSpeed.steerAngle.toFixed(3)})`);
+
+  let centered = highSpeed;
+  for (let i = 0; i < 60; i++) {
+    centered = stepVehiclePhysics(centered, spec, { throttle: 0.2, brake: 0, steer: 0, handbrake: false }, 1 / 60, {
+      transmission: 'auto',
+      weather: 'clear',
+      onRoad: true,
+      targetGroundY: 0.06,
+    });
+  }
+  assert.ok(Math.abs(centered.steerAngle) < 0.005, `expected smooth return to center, got ${centered.steerAngle.toFixed(4)}`);
+  assert.ok(Math.abs(centered.yawVel) < 0.02, `expected yaw velocity to settle, got ${centered.yawVel.toFixed(4)}`);
+});
+
+test('vehicle classes exhibit distinct turning, roll, and suspension stability', () => {
+  const corner = (id: string, speedMs: number) => {
+    const spec = getVehicleById(id);
+    let st = createVehicleState(0, 0.06, 0, 0);
+    st.speed = speedMs;
+    for (let i = 0; i < 60; i++) {
+      st = stepVehiclePhysics(st, spec, { throttle: 0.4, brake: 0, steer: 1, handbrake: false }, 1 / 60, {
+        transmission: 'auto',
+        weather: 'clear',
+        onRoad: true,
+        targetGroundY: 0.06,
+      });
+    }
+    return st;
+  };
+  const hatch = corner('kamrup-hatch', 14);
+  const suv = corner('kaziranga-suv', 14);
+  const bus = corner('assam-city-bus', 14);
+  const auto = corner('guwahati-auto', 14);
+
+  assert.ok(hatch.yaw > bus.yaw * 1.3, `expected bus wider turning radius than hatchback`);
+  assert.ok(Math.abs(suv.roll) > Math.abs(hatch.roll), `expected SUV more body roll than hatchback`);
+  assert.ok(Math.abs(auto.roll) > Math.abs(suv.roll), `expected auto-rickshaw more corner lean/roll than SUV`);
+
+  // Normal paved road should stay rock-solid vertically (zero bouncing)
+  const spec = getVehicleById('kamrup-hatch');
+  let roadState = createVehicleState(0, 0.06, 0, 0);
+  roadState.speed = 18;
+  for (let i = 0; i < 120; i++) {
+    roadState = stepVehiclePhysics(roadState, spec, { throttle: 0.6, brake: 0, steer: 0, handbrake: false }, 1 / 60, {
+      transmission: 'auto',
+      weather: 'clear',
+      onRoad: true,
+      targetGroundY: 0.06,
+    });
+    assert.ok(Math.abs(roadState.y - 0.06) < 0.005, `unexpected bounce on paved road: y=${roadState.y}`);
+  }
+});
+
+test('glancing obstacle collision slides cleanly without reversing or sticking', () => {
+  const st = createVehicleState(0, 0.06, 0, 0); // facing -Z
+  st.speed = 12;
+  // Side glancing contact with wall/barrier to the left (-X) and slightly ahead (-Z)
+  const hit = resolveObstacleCollision(st, 0.9, -1.7, -0.35, 1.0);
+  assert.equal(hit, true);
+  assert.ok(st.speed > 5, `expected smooth forward slide on glancing scrape, got speed=${st.speed.toFixed(2)}`);
+  assert.ok(st.x > 0, `expected push away from obstacle (+X), got x=${st.x.toFixed(3)}`);
+});
