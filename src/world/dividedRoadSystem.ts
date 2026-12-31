@@ -77,7 +77,14 @@ interface SegCandidate {
   isBridge: boolean;
 }
 
-function getElev(road: OsmRoad, progress: number): number {
+function getElev(
+  road: OsmRoad,
+  nodeId: number,
+  progress: number,
+  customNodeElevations?: Map<number, number>,
+): number {
+  const custom = customNodeElevations?.get(nodeId);
+  if (custom !== undefined) return custom;
   if (!road.br && road.ly <= 0) return 0.06;
   const peak = road.ly >= 2 ? 6.6 : 5.4;
   const ramp = Math.sin(Math.max(0, Math.min(1, progress)) * Math.PI);
@@ -131,6 +138,7 @@ export function classifyGuwahatiRoads(
   nodes: [number, number][],
   roads: OsmRoad[],
   junctionNodeIds: number[],
+  customNodeElevations?: Map<number, number>,
 ): DividedRoadAnalysis {
   const classifications: RoadClassification[] = roads.map((r, i) => ({
     roadIndex: i,
@@ -184,8 +192,8 @@ export function classifyGuwahatiRoads(
         len,
         roadIndex: rIdx,
         segIndex: i,
-        yA: getElev(road, cum[i] / safeTotal),
-        yB: getElev(road, cum[i + 1] / safeTotal),
+        yA: getElev(road, road.n[i], cum[i] / safeTotal, customNodeElevations),
+        yB: getElev(road, road.n[i + 1], cum[i + 1] / safeTotal, customNodeElevations),
         isBridge,
       };
       const idx = owSegs.length;
@@ -235,6 +243,14 @@ export function classifyGuwahatiRoads(
 
       const proj = projectPointToSeg(seg.mx, seg.mz, o.ax, o.az, o.bx, o.bz);
       if (proj.dist < 4.5 || proj.dist > 28) continue;
+      // On elevated flyovers, only pair matching carriageway decks — never pair oblique Y-ramps across decks
+      if (seg.isBridge) {
+        const my = (seg.yA + seg.yB) * 0.5;
+        const oy = (o.yA + o.yB) * 0.5;
+        if (Math.abs(my - oy) > 1.25) continue;
+        if (dot > -0.82) continue;
+        if (road.name !== oRoad.name) continue;
+      }
       // Opposing carriageway must be strictly on our RIGHT side (Indian LHT)
       const rx = -seg.dirZ;
       const rz = seg.dirX;
@@ -385,8 +401,8 @@ export function classifyGuwahatiRoads(
     for (let i = 0; i < road.n.length - 1; i++) {
       const [ax, az] = nodes[road.n[i]];
       const [bx, bz] = nodes[road.n[i + 1]];
-      const yA = getElev(road, cum[i] / total);
-      const yB = getElev(road, cum[i + 1] / total);
+      const yA = getElev(road, road.n[i], cum[i] / total, customNodeElevations);
+      const yB = getElev(road, road.n[i + 1], cum[i + 1] / total, customNodeElevations);
       const style: MedianStyle = c.isBridge ? 'concrete_barrier' : 'landscaped';
       rawMedians.push(...clipMedianAtJunctions(
         ax, az, bx, bz, yA, yB,

@@ -758,25 +758,79 @@ export function buildHydrologyTerrainGroup(
   const parapetRailMat = track(new THREE.MeshStandardMaterial({ color: 0xd9d3c7, roughness: 0.78 }));
   const parapetGeo = track(new THREE.BoxGeometry(0.45, 1.05, 1.0));
   const culvertMats: THREE.Matrix4[] = [];
+  // Build lightweight spatial grid of ground road segments so culvert parapets never block crossing roads
+  const culvCell = 60;
+  const groundSegGrid = new Map<string, number[]>();
+  for (let si = 0; si < network.segments.length; si++) {
+    const gs = network.segments[si];
+    const gr = network.roads[gs.roadIndex];
+    if (!gr || gr.br === 1 || gr.ly > 0) continue;
+    const pad = gs.halfWidth + 2.0;
+    const minX = Math.floor((Math.min(gs.ax, gs.bx) - pad) / culvCell);
+    const maxX = Math.floor((Math.max(gs.ax, gs.bx) + pad) / culvCell);
+    const minZ = Math.floor((Math.min(gs.az, gs.bz) - pad) / culvCell);
+    const maxZ = Math.floor((Math.max(gs.az, gs.bz) + pad) / culvCell);
+    for (let cx = minX; cx <= maxX; cx++) {
+      for (let cz = minZ; cz <= maxZ; cz++) {
+        const key = `${cx},${cz}`;
+        let arr = groundSegGrid.get(key);
+        if (!arr) {
+          arr = [];
+          groundSegGrid.set(key, arr);
+        }
+        arr.push(si);
+      }
+    }
+  }
+  const parapetHitsOtherRoad = (px: number, pz: number, ownRoadIdx: number): boolean => {
+    const arr = groundSegGrid.get(`${Math.floor(px / culvCell)},${Math.floor(pz / culvCell)}`);
+    if (!arr) return false;
+    for (let k = 0; k < arr.length; k++) {
+      const gs = network.segments[arr[k]];
+      if (gs.roadIndex === ownRoadIdx) continue;
+      const dx = gs.bx - gs.ax;
+      const dz = gs.bz - gs.az;
+      const t = Math.max(0, Math.min(1, ((px - gs.ax) * dx + (pz - gs.az) * dz) / (dx * dx + dz * dz || 1)));
+      if (Math.hypot(px - (gs.ax + dx * t), pz - (gs.az + dz * t)) < gs.halfWidth + 0.65) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   for (let rIdx = 0; rIdx < network.roads.length; rIdx++) {
     const road = network.roads[rIdx];
-    if (road.br === 1 || road.ly > 0) continue;
+    if (road.br === 1 || road.ly > 0 || road.hw.endsWith('_link')) continue;
     for (let i = 0; i < road.n.length - 1; i++) {
       const [ax, az] = network.nodes[road.n[i]];
       const [bx, bz] = network.nodes[road.n[i + 1]];
+      const segLen = Math.hypot(bx - ax, bz - az);
+      if (segLen < 1.5) continue;
       const mx = (ax + bx) * 0.5;
       const mz = (az + bz) * 0.5;
       const ch = isInMinorRiverChannel(mx, mz, 3);
       if (!ch) continue;
-      const len = Math.min(44, Math.hypot(bx - ax, bz - az));
+      const len = Math.max(8, Math.min(44, segLen));
+      const tx = (bx - ax) / segLen;
+      const tz = (bz - az) / segLen;
       const yaw = Math.atan2(bx - ax, bz - az);
-      const rx = -(bz - az) / (Math.hypot(bx - ax, bz - az) || 1);
-      const rz = (bx - ax) / (Math.hypot(bx - ax, bz - az) || 1);
+      const rx = -tz;
+      const rz = tx;
       const hw = (network.roadClassifications[rIdx]?.effectiveWidth ?? road.w) * 0.5 + 0.6;
       for (const side of [-1, 1]) {
-        dObj.position.set(mx + rx * hw * side, 0.62, mz + rz * hw * side);
+        const px = mx + rx * hw * side;
+        const pz = mz + rz * hw * side;
+        let blocked = false;
+        for (const frac of [-0.45, -0.22, 0, 0.22, 0.45]) {
+          if (parapetHitsOtherRoad(px + tx * len * frac, pz + tz * len * frac, rIdx)) {
+            blocked = true;
+            break;
+          }
+        }
+        if (blocked) continue;
+        dObj.position.set(px, 0.62, pz);
         dObj.rotation.set(0, yaw, 0);
-        dObj.scale.set(1, 1, Math.max(8, len));
+        dObj.scale.set(1, 1, len);
         dObj.updateMatrix();
         culvertMats.push(dObj.matrix.clone());
       }

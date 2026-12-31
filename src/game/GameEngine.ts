@@ -1483,8 +1483,21 @@ export class GameEngine {
     if (s === 'railway-station' || s === 'guwahati-station' || s === 'guwahati-railway-station' || s === 'station') {
       const lm = this.network.landmarks.find((l) => l.id === 'guwahati-railway-station');
       if (lm) {
-        // Place car right on the paved Station Road forecourt facing the grand clock tower & bilingual board!
-        this.teleportTo(lm.x + 36, lm.z - 6, 3.04, 0.14);
+        // Place car squarely on Station Road asphalt (not the north grass shoulder), facing the clock tower & trilingual board!
+        const stRoadIdx = this.network.roads.findIndex((r) => /^Station Road$/i.test(r.name));
+        const stRoad = stRoadIdx >= 0 ? this.network.roads[stRoadIdx] : null;
+        if (stRoad && stRoad.n.length >= 2) {
+          const [ax, az] = this.network.nodes[stRoad.n[stRoad.n.length - 2]];
+          const [bx, bz] = this.network.nodes[stRoad.n[stRoad.n.length - 1]];
+          const t = 0.34;
+          const sx = ax + (bx - ax) * t;
+          const sz = az + (bz - az) * t;
+          const roadY = this.network.getRoadSurfaceBias(stRoadIdx);
+          this.teleportTo(sx, sz, 3.04, roadY);
+          return true;
+        }
+        const nr = this.network.findNearestRoad(lm.x + 31, lm.z + 3, 1);
+        this.teleportTo(nr?.x ?? lm.x + 31, nr?.z ?? lm.z + 3, 3.04, nr ? nr.y : 0.1);
         return true;
       }
     }

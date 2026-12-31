@@ -393,11 +393,21 @@ export function buildGuwahatiEnvironment(
 
         // Skip generic flyover piers under Saraighat Bridge (it has its own massive concrete river piers + cutwaters + lower rail deck)
         if (y > 2.2 && !/Saraighat Bridge/i.test(road.name)) {
-          tmpVec.set(cx, y * 0.5, cz);
-          tmpQuat.identity();
-          tmpScale.set(1, y, 1);
-          tmpMat.compose(tmpVec, tmpQuat, tmpScale);
-          pierMatrices.push(tmpMat.clone());
+          const hitsGroundLane = network.segments.some((gs) => {
+            const gr = network.roads[gs.roadIndex];
+            if (!gr || gr.br === 1 || gr.ly > 0) return false;
+            const sdx = gs.bx - gs.ax;
+            const sdz = gs.bz - gs.az;
+            const t = Math.max(0, Math.min(1, ((cx - gs.ax) * sdx + (cz - gs.az) * sdz) / (sdx * sdx + sdz * sdz || 1)));
+            return Math.hypot(cx - (gs.ax + sdx * t), cz - (gs.az + sdz * t)) < gs.halfWidth + 0.9;
+          });
+          if (!hitsGroundLane) {
+            tmpVec.set(cx, y * 0.5, cz);
+            tmpQuat.identity();
+            tmpScale.set(1, y, 1);
+            tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+            pierMatrices.push(tmpMat.clone());
+          }
 
           // Structural concrete pier cap crosshead under flyover soffit slab
           tmpVec.set(cx, y - 0.58, cz);

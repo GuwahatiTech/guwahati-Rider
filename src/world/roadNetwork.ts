@@ -24,6 +24,82 @@ setNilachalElevationCallback(getNilachalTerrainElevation);
 const EXTENDED = buildExtendedGuwahatiDataset(rawData as unknown as GuwahatiOsmDataset);
 export const OSM_DATA: GuwahatiOsmDataset = EXTENDED.dataset;
 export const CUSTOM_NODE_ELEVATIONS: Map<number, number> = EXTENDED.customNodeElevations;
+
+// Keep elevated Ganeshguri Y-ramps connected flush to Kalaguru Bishnuprasad Rabha Flyover
+// instead of plunging down to y=0.06 through Ganeshguri Lane / Radha Gobinda Baruah Road.
+(function alignGaneshguriFlyoverRamps(): void {
+  const nodes = OSM_DATA.nodes;
+  const roads = OSM_DATA.roads;
+  const computeCumProgress = (road: OsmRoad): number[] => {
+    const cum: number[] = [0];
+    let total = 0;
+    for (let i = 0; i < road.n.length - 1; i++) {
+      const [ax, az] = nodes[road.n[i]];
+      const [bx, bz] = nodes[road.n[i + 1]];
+      total += Math.hypot(bx - ax, bz - az);
+      cum.push(total);
+    }
+    const safe = Math.max(1, total);
+    return cum.map((d) => d / safe);
+  };
+  const archElev = (road: OsmRoad, prog: number): number => {
+    const peak = road.ly >= 2 ? 6.6 : 5.4;
+    return 0.06 + peak * Math.pow(Math.sin(Math.max(0, Math.min(1, prog)) * Math.PI), 0.72);
+  };
+
+  // Reference main elevated carriageway (Kalaguru Bishnuprasad Rabha Flyover)
+  const mainBridges = roads.filter((r) => (r.br === 1 || r.ly > 0) && /Kalaguru Bishnuprasad Rabha Flyover$/i.test(r.name));
+  const sharedBridgeY = new Map<number, number>();
+  for (const r of mainBridges) {
+    const progs = computeCumProgress(r);
+    for (let i = 1; i < r.n.length - 1; i++) {
+      sharedBridgeY.set(r.n[i], archElev(r, progs[i]));
+    }
+  }
+
+  // Lift Ganeshguri Flyover's north merge end where it joins an interior node of the main flyover
+  const ganeshguriRamp = roads.find((r) => (r.br === 1 || r.ly > 0) && /^Ganeshguri Flyover$/i.test(r.name));
+  if (ganeshguriRamp && ganeshguriRamp.n.length >= 4) {
+    const progs = computeCumProgress(ganeshguriRamp);
+    const endNode = ganeshguriRamp.n[ganeshguriRamp.n.length - 1];
+    const targetEndY = sharedBridgeY.get(endNode);
+    if (targetEndY !== undefined) {
+      let peakIdx = 0;
+      let peakY = 0;
+      for (let i = 0; i < ganeshguriRamp.n.length; i++) {
+        const y = archElev(ganeshguriRamp, progs[i]);
+        if (y > peakY) {
+          peakY = y;
+          peakIdx = i;
+        }
+      }
+      const pPeak = progs[peakIdx];
+      for (let i = peakIdx; i < ganeshguriRamp.n.length; i++) {
+        const frac = progs[i] <= pPeak ? 0 : (progs[i] - pPeak) / Math.max(1e-4, 1 - pPeak);
+        const y = peakY + (targetEndY - peakY) * frac;
+        CUSTOM_NODE_ELEVATIONS.set(ganeshguriRamp.n[i], y);
+        sharedBridgeY.set(ganeshguriRamp.n[i], y);
+      }
+    }
+  }
+
+  // Lift Kalaguru Bishnuprasad Rabha Flyover Ramp between its two elevated bridge junctions
+  const slipRamp = roads.find((r) => (r.br === 1 || r.ly > 0) && /Kalaguru Bishnuprasad Rabha Flyover Ramp$/i.test(r.name));
+  if (slipRamp && slipRamp.n.length >= 3) {
+    const startY = sharedBridgeY.get(slipRamp.n[0]);
+    const endY = sharedBridgeY.get(slipRamp.n[slipRamp.n.length - 1]);
+    if (startY !== undefined && endY !== undefined) {
+      const progs = computeCumProgress(slipRamp);
+      for (let i = 0; i < slipRamp.n.length; i++) {
+        const y = startY + (endY - startY) * progs[i];
+        if (!CUSTOM_NODE_ELEVATIONS.has(slipRamp.n[i])) {
+          CUSTOM_NODE_ELEVATIONS.set(slipRamp.n[i], y);
+        }
+      }
+    }
+  }
+})();
+
 export const LANDMARK_ANCHORS = {
   stationForecourtPos: EXTENDED.stationForecourtPos,
   kamakhyaParkingPos: EXTENDED.kamakhyaParkingPos,
@@ -123,7 +199,7 @@ export class GuwahatiRoadNetwork {
 
   constructor() {
     this.buildGraph();
-    this.dividedAnalysis = classifyGuwahatiRoads(this.nodes, this.roads, this.intersectionNodes);
+    this.dividedAnalysis = classifyGuwahatiRoads(this.nodes, this.roads, this.intersectionNodes, CUSTOM_NODE_ELEVATIONS);
     this.roadClassifications = this.dividedAnalysis.classifications;
     this.medians = this.dividedAnalysis.medians;
     this.medianIndex = this.dividedAnalysis.medianIndex;
