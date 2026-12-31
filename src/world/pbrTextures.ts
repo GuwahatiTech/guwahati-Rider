@@ -83,9 +83,11 @@ export interface PbrTextureSet {
   asphaltSecondary: THREE.CanvasTexture;
   asphaltLocal: THREE.CanvasTexture;
   asphaltNormal: THREE.CanvasTexture;
+  asphaltWetPuddleRough: THREE.CanvasTexture;
   medianKerb: THREE.CanvasTexture;
   paverAlbedo: THREE.CanvasTexture;
   paverNormal: THREE.CanvasTexture;
+  drainGrate: THREE.CanvasTexture;
   terrain: THREE.CanvasTexture;
   terrainNormal: THREE.CanvasTexture;
   buildingCommercial: THREE.CanvasTexture;
@@ -94,15 +96,21 @@ export interface PbrTextureSet {
   buildingCommercialRough: THREE.CanvasTexture;
   buildingResidential: THREE.CanvasTexture;
   buildingResidentialNormal: THREE.CanvasTexture;
+  buildingResidentialEmissive: THREE.CanvasTexture;
+  buildingResidentialRough: THREE.CanvasTexture;
   buildingAssamHouse: THREE.CanvasTexture;
   buildingAssamHouseNormal: THREE.CanvasTexture;
+  buildingAssamHouseEmissive: THREE.CanvasTexture;
   buildingCivic: THREE.CanvasTexture;
   buildingCivicNormal: THREE.CanvasTexture;
+  buildingCivicEmissive: THREE.CanvasTexture;
   corrugatedRoof: THREE.CanvasTexture;
   corrugatedRoofNormal: THREE.CanvasTexture;
   waterNormal: THREE.CanvasTexture;
   treeLeafAlpha: THREE.CanvasTexture;
   palmFrondAlpha: THREE.CanvasTexture;
+  bambooAlpha: THREE.CanvasTexture;
+  grassTuftAlpha: THREE.CanvasTexture;
   bushAlpha: THREE.CanvasTexture;
   dashLeather: THREE.CanvasTexture;
   gaugeClusterCar: THREE.CanvasTexture;
@@ -110,6 +118,7 @@ export interface PbrTextureSet {
   infotainmentScreen: THREE.CanvasTexture;
   tireTreadNormal: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
+  streetLightPool: THREE.CanvasTexture;
   shopSigns: THREE.CanvasTexture[];
   dispose: () => void;
 }
@@ -620,6 +629,166 @@ function buildBushTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+function buildBambooTexture(): THREE.CanvasTexture {
+  const [c, ctx] = createCanvas(256, 512);
+  ctx.clearRect(0, 0, 256, 512);
+  const rand = seededRand(931);
+
+  // Clustered curving Assam bamboo culms with distinctive pale nodal rings
+  const culms = [
+    { bx: 94, lean: -42, w: 12 },
+    { bx: 118, lean: -16, w: 14 },
+    { bx: 138, lean: 14, w: 13 },
+    { bx: 162, lean: 40, w: 11 },
+  ];
+  for (const cm of culms) {
+    ctx.strokeStyle = '#6c8542';
+    ctx.lineWidth = cm.w;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(cm.bx, 512);
+    ctx.quadraticCurveTo(cm.bx + cm.lean * 0.4, 240, cm.bx + cm.lean, 24);
+    ctx.stroke();
+
+    // Nodal rings
+    for (let ny = 460; ny > 60; ny -= 56) {
+      const t = 1 - ny / 512;
+      const nx = cm.bx + cm.lean * (t * 0.9);
+      ctx.fillStyle = '#a6b472';
+      ctx.fillRect(nx - cm.w * 0.6, ny, cm.w * 1.2, 4);
+    }
+  }
+
+  // Feathery lance-shaped green bamboo leaf sprays on upper two-thirds
+  for (let i = 0; i < 165; i++) {
+    const t = 0.25 + rand() * 0.72;
+    const lx = 128 + (rand() - 0.5) * (95 + t * 130);
+    const ly = 512 - t * 475 + (rand() - 0.5) * 44;
+    const ang = (rand() - 0.5) * 1.8 + (lx < 128 ? -0.6 : 0.6);
+    const g = 92 + Math.floor(rand() * 48);
+    const r = 52 + Math.floor(rand() * 28);
+    const b = 30 + Math.floor(rand() * 18);
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(ang);
+    ctx.fillStyle = `rgb(${r},${g},${b})`;
+    ctx.beginPath();
+    ctx.moveTo(-22, 0);
+    ctx.quadraticCurveTo(0, -6, 26, 0);
+    ctx.quadraticCurveTo(0, 6, -22, 0);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildGrassTuftTexture(): THREE.CanvasTexture {
+  const [c, ctx] = createCanvas(128, 128);
+  ctx.clearRect(0, 0, 128, 128);
+  const rand = seededRand(517);
+  for (let i = 0; i < 28; i++) {
+    const bx = 20 + rand() * 88;
+    const topX = bx + (rand() - 0.5) * 52;
+    const topY = 18 + rand() * 58;
+    const g = 78 + Math.floor(rand() * 48);
+    const r = 54 + Math.floor(rand() * 28);
+    const b = 28 + Math.floor(rand() * 16);
+    ctx.strokeStyle = `rgb(${r},${g},${b})`;
+    ctx.lineWidth = 3.2 + rand() * 2.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bx, 128);
+    ctx.quadraticCurveTo((bx + topX) * 0.5, 86, topX, topY);
+    ctx.stroke();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildWetPuddleRoughnessTexture(): THREE.CanvasTexture {
+  const [c, ctx] = createCanvas(512, 512);
+  // Damp asphalt base (~0.70 roughness — rich dark wet bitumen without flat white glare)
+  ctx.fillStyle = '#b2b2b2';
+  ctx.fillRect(0, 0, 512, 512);
+  const rand = seededRand(777);
+
+  // Subtle damp wheel ruts
+  for (const tx of [96, 178, 334, 416]) {
+    const g = ctx.createLinearGradient(tx - 36, 0, tx + 36, 0);
+    g.addColorStop(0, 'rgba(178,178,178,0)');
+    g.addColorStop(0.5, 'rgba(132,132,132,0.62)');
+    g.addColorStop(1, 'rgba(178,178,178,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(tx - 36, 0, 72, 512);
+  }
+
+  // Organic irregular standing rainwater puddles (subtle dark reflective patches)
+  for (let i = 0; i < 24; i++) {
+    const px = 36 + rand() * 440;
+    const py = rand() * 512;
+    const rx = 22 + rand() * 56;
+    const ry = 28 + rand() * 88;
+    const g = ctx.createRadialGradient(px, py, rx * 0.12, px, py, Math.max(rx, ry));
+    g.addColorStop(0, 'rgba(98,98,98,0.82)');
+    g.addColorStop(0.58, 'rgba(128,128,128,0.66)');
+    g.addColorStop(1, 'rgba(178,178,178,0)');
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.scale(rx / Math.max(rx, ry), ry / Math.max(rx, ry));
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, Math.max(rx, ry), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildStreetLightPoolTexture(): THREE.CanvasTexture {
+  const [c, ctx] = createCanvas(256, 256);
+  const g = ctx.createRadialGradient(128, 128, 6, 128, 128, 124);
+  g.addColorStop(0, 'rgba(255, 224, 150, 0.9)');
+  g.addColorStop(0.32, 'rgba(255, 186, 92, 0.45)');
+  g.addColorStop(0.68, 'rgba(240, 145, 58, 0.12)');
+  g.addColorStop(1, 'rgba(240, 145, 58, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 256, 256);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function buildDrainGrateTexture(): THREE.CanvasTexture {
+  const [c, ctx] = createCanvas(128, 128);
+  ctx.fillStyle = '#363b40';
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.strokeStyle = '#555c63';
+  ctx.lineWidth = 8;
+  ctx.strokeRect(4, 4, 120, 120);
+  ctx.fillStyle = '#121518';
+  for (let y = 18; y < 112; y += 16) {
+    ctx.fillRect(16, y, 42, 8);
+    ctx.fillRect(70, y, 42, 8);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export function createPbrTextures(maxAniso: number): PbrTextureSet {
   const aniso = Math.min(8, Math.max(1, maxAniso));
 
@@ -679,7 +848,7 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
     // Subtle tar cracks
     ctx.strokeStyle = 'rgba(14, 15, 18, 0.55)';
     ctx.lineWidth = 2;
-    for (let cr = 0; cr < 5; cr++) {
+    for (let cr = 0; cr < 7; cr++) {
       let cx = 80 + rand() * (size - 160);
       let cy = rand() * size;
       ctx.beginPath();
@@ -690,6 +859,58 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
         ctx.lineTo(cx, cy);
       }
       ctx.stroke();
+    }
+
+    // Occasional worn shallow pothole & asphalt edge spalling (realistic Indian city road surface)
+    for (let ph = 0; ph < (mode === 'local' ? 3 : 2); ph++) {
+      const px = 110 + rand() * (size - 220);
+      const py = 80 + rand() * (size - 160);
+      const pr = 14 + rand() * 20;
+      const pg = ctx.createRadialGradient(px, py, 2, px, py, pr);
+      pg.addColorStop(0, 'rgba(15, 16, 18, 0.62)');
+      pg.addColorStop(0.7, 'rgba(58, 52, 46, 0.34)');
+      pg.addColorStop(1, 'rgba(58, 52, 46, 0)');
+      ctx.fillStyle = pg;
+      ctx.beginPath();
+      ctx.ellipse(px, py, pr * 1.25, pr * 0.85, rand() * Math.PI, 0, Math.PI * 2);
+      ctx.fill();
+      hCtx.fillStyle = '#505050';
+      hCtx.beginPath();
+      hCtx.arc(px * 0.5, py * 0.5, pr * 0.45, 0, Math.PI * 2);
+      hCtx.fill();
+    }
+
+    // Cast-iron circular manhole cover (subtle, offset near lane shoulder/middle)
+    if (mode !== 'divided_4lane') {
+      const mx = mode === 'dual_oneway' ? 210 : 300;
+      const my = 320 + Math.floor(rand() * 340);
+      ctx.fillStyle = '#2d3033';
+      ctx.beginPath();
+      ctx.arc(mx, my, 24, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#5a5f66';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.strokeStyle = '#1b1d20';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(mx, my, 15, 0, Math.PI * 2);
+      ctx.stroke();
+      rCtx.fillStyle = '#686868';
+      rCtx.beginPath();
+      rCtx.arc(mx * 0.5, my * 0.5, 12, 0, Math.PI * 2);
+      rCtx.fill();
+    }
+
+    // Faint oil drip darkening in center of active lanes
+    const oilLanes = mode === 'divided_4lane' ? [206, 392, 632, 818] : mode === 'dual_oneway' ? [276, 748] : [264, 756];
+    for (const ox of oilLanes) {
+      const og = ctx.createLinearGradient(ox - 24, 0, ox + 24, 0);
+      og.addColorStop(0, 'rgba(10,12,14,0)');
+      og.addColorStop(0.5, 'rgba(10,12,14,0.16)');
+      og.addColorStop(1, 'rgba(10,12,14,0)');
+      ctx.fillStyle = og;
+      ctx.fillRect(ox - 24, 0, 48, size);
     }
 
     // Worn polished longitudinal tire tracks (darker albedo + lower roughness for real wet/sun glint)
@@ -706,8 +927,12 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
       ctx.fillStyle = tg;
       ctx.fillRect(tx - 48, 0, 96, size);
 
-      rCtx.fillStyle = '#9a9a9a'; // smoother tire path (~0.60 roughness)
-      rCtx.fillRect((tx - 28) * 0.5, 0, 28, 512);
+      const rg = rCtx.createLinearGradient((tx - 44) * 0.5, 0, (tx + 44) * 0.5, 0);
+      rg.addColorStop(0, 'rgba(218,218,218,0)');
+      rg.addColorStop(0.5, 'rgba(194,194,194,0.52)');
+      rg.addColorStop(1, 'rgba(218,218,218,0)');
+      rCtx.fillStyle = rg;
+      rCtx.fillRect((tx - 44) * 0.5, 0, 44, 512);
     }
 
     // Crisp faded thermoplastic edge lines & dust accumulation on outer shoulders
@@ -1023,7 +1248,7 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
         cHCtx.fillStyle = '#f5f5f5';
         cHCtx.fillRect(wx - 8, wy - 7, 100, 8);
 
-        // Split AC outdoor unit mounted on alternate bays
+        // Split AC outdoor unit + subtle rust drip stain mounted on alternate bays
         if ((row + col) % 3 === 0) {
           cCtx.fillStyle = '#e4e0d8';
           cCtx.fillRect(wx + 86, wy + 44, 24, 20);
@@ -1031,6 +1256,21 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
           cCtx.beginPath();
           cCtx.arc(wx + 95, wy + 54, 7, 0, Math.PI * 2);
           cCtx.fill();
+          const dg = cCtx.createLinearGradient(0, wy + 64, 0, wy + 96);
+          dg.addColorStop(0, 'rgba(84, 62, 46, 0.38)');
+          dg.addColorStop(1, 'rgba(84, 62, 46, 0)');
+          cCtx.fillStyle = dg;
+          cCtx.fillRect(wx + 90, wy + 64, 10, 32);
+        }
+
+        // Security iron grill bars inside commercial windows
+        cCtx.strokeStyle = 'rgba(30, 36, 40, 0.55)';
+        cCtx.lineWidth = 2;
+        for (let gy = wy + 18; gy < wy + 62; gy += 15) {
+          cCtx.beginPath();
+          cCtx.moveTo(wx + 4, gy);
+          cCtx.lineTo(wx + 80, gy);
+          cCtx.stroke();
         }
 
         // Warm interior night glow
@@ -1042,23 +1282,49 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
     }
   }
 
+  // Base monsoon dampness & grounded AO splash-zone darkening at street level
+  const cBaseAo = cCtx.createLinearGradient(0, 448, 0, 512);
+  cBaseAo.addColorStop(0, 'rgba(26, 28, 22, 0)');
+  cBaseAo.addColorStop(1, 'rgba(26, 28, 22, 0.52)');
+  cCtx.fillStyle = cBaseAo;
+  cCtx.fillRect(0, 448, 512, 64);
+
   const buildingCommercial = finalizeTex(cc, aniso, true, 1, 1);
   const buildingCommercialNormal = finalizeTex(heightCanvasToNormalCanvas(ch, 2.8), aniso, false, 1, 1);
   const buildingCommercialEmissive = finalizeTex(ce, aniso, true, 1, 1);
   const buildingCommercialRough = finalizeTex(cr, aniso, false, 1, 1);
 
-  // 5. Residential Apartment Facade with Balconies, Iron Railings & Chajja (512x512)
+  // 5. Residential Apartment Facade with Balconies, Iron Railings, Night Lights, AC & Weathering (512x512)
   const [rc, rCtx] = createCanvas(512, 512);
   const [rh, rHCtx] = createCanvas(512, 512);
+  const [re, rECtx] = createCanvas(512, 512);
+  const [rr, rRCtx] = createCanvas(512, 512);
+  const rRand = seededRand(444);
   rCtx.fillStyle = '#e2d7c5';
   rCtx.fillRect(0, 0, 512, 512);
   rHCtx.fillStyle = '#c4c4c4';
   rHCtx.fillRect(0, 0, 512, 512);
+  rECtx.fillStyle = '#000000';
+  rECtx.fillRect(0, 0, 512, 512);
+  rRCtx.fillStyle = '#dadada';
+  rRCtx.fillRect(0, 0, 512, 512);
+
+  // Subtle monsoon rainwater stains
+  for (let i = 0; i < 36; i++) {
+    const sx = rRand() * 512;
+    const wg = rCtx.createLinearGradient(sx, 0, sx, 512);
+    wg.addColorStop(0, 'rgba(62,58,50,0.18)');
+    wg.addColorStop(0.5, 'rgba(62,58,50,0.05)');
+    wg.addColorStop(1, 'rgba(46,44,38,0.16)');
+    rCtx.fillStyle = wg;
+    rCtx.fillRect(sx, 0, 6 + rRand() * 14, 512);
+  }
+
   for (let row = 0; row < 4; row++) {
     const y = row * 128;
     // Balcony slab shadow
-    rCtx.fillStyle = 'rgba(55,48,40,0.34)';
-    rCtx.fillRect(0, y, 512, 8);
+    rCtx.fillStyle = 'rgba(55,48,40,0.38)';
+    rCtx.fillRect(0, y, 512, 9);
     for (let col = 0; col < 2; col++) {
       const bx = col * 256 + 18;
       // Balcony recess interior
@@ -1071,10 +1337,33 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
       rCtx.fillStyle = '#243642';
       rCtx.fillRect(bx + 26, y + 26, 68, 66);
       rCtx.fillRect(bx + 124, y + 26, 66, 52);
+      rRCtx.fillStyle = '#1e1e1e';
+      rRCtx.fillRect(bx + 26, y + 26, 68, 66);
+      rRCtx.fillRect(bx + 124, y + 26, 66, 52);
       rCtx.strokeStyle = '#efe9de';
       rCtx.lineWidth = 4;
       rCtx.strokeRect(bx + 26, y + 26, 68, 66);
       rCtx.strokeRect(bx + 124, y + 26, 66, 52);
+
+      // Warm lit apartment windows at night
+      if ((row * 3 + col) % 2 === 0 || (row === 2 && col === 1)) {
+        rECtx.fillStyle = row % 2 === 0 ? '#ffcf84' : '#ffe3ad';
+        rECtx.fillRect(bx + 30, y + 30, 60, 56);
+        rECtx.fillRect(bx + 128, y + 30, 58, 44);
+      }
+
+      // Balcony potted plant accent & AC unit on alternate floors
+      if ((row + col) % 2 === 0) {
+        rCtx.fillStyle = '#2c5b34';
+        rCtx.beginPath();
+        rCtx.arc(bx + 194, y + 80, 11, 0, Math.PI * 2);
+        rCtx.fill();
+        rCtx.fillStyle = '#8b4e38';
+        rCtx.fillRect(bx + 186, y + 82, 16, 10);
+      } else {
+        rCtx.fillStyle = '#e4e0d8';
+        rCtx.fillRect(bx + 194, y + 34, 20, 18);
+      }
 
       // Balcony parapet + iron railing bars
       rCtx.fillStyle = '#c7bba6';
@@ -1095,23 +1384,39 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
       }
     }
   }
+  const rBaseAo = rCtx.createLinearGradient(0, 448, 0, 512);
+  rBaseAo.addColorStop(0, 'rgba(26,28,22,0)');
+  rBaseAo.addColorStop(1, 'rgba(26,28,22,0.48)');
+  rCtx.fillStyle = rBaseAo;
+  rCtx.fillRect(0, 448, 512, 64);
+
   const buildingResidential = finalizeTex(rc, aniso, true, 1, 1);
   const buildingResidentialNormal = finalizeTex(heightCanvasToNormalCanvas(rh, 2.8), aniso, false, 1, 1);
+  const buildingResidentialEmissive = finalizeTex(re, aniso, true, 1, 1);
+  const buildingResidentialRough = finalizeTex(rr, aniso, false, 1, 1);
 
-  // 6. Traditional Assamese House Facade (warm cream lime plaster, teak windows, brick plinth)
+  // 6. Traditional Assamese House Facade (warm cream lime plaster, teak windows, brick plinth, night glow)
   const [ac, aCtx] = createCanvas(512, 512);
   const [ah, aHCtx] = createCanvas(512, 512);
+  const [ae, aECtx] = createCanvas(512, 512);
   aCtx.fillStyle = '#eae0c8';
   aCtx.fillRect(0, 0, 512, 512);
   aHCtx.fillStyle = '#c4c4c4';
   aHCtx.fillRect(0, 0, 512, 512);
-  // Subtle brick plinth along bottom
+  aECtx.fillStyle = '#000000';
+  aECtx.fillRect(0, 0, 512, 512);
+  // Subtle brick plinth along bottom + monsoon moss tint
   aCtx.fillStyle = '#8b4e38';
   aCtx.fillRect(0, 412, 512, 100);
   for (let by = 416; by < 512; by += 18) {
     aCtx.fillStyle = 'rgba(0,0,0,0.18)';
     aCtx.fillRect(0, by, 512, 2);
   }
+  const aMoss = aCtx.createLinearGradient(0, 456, 0, 512);
+  aMoss.addColorStop(0, 'rgba(42,54,32,0)');
+  aMoss.addColorStop(1, 'rgba(32,44,24,0.52)');
+  aCtx.fillStyle = aMoss;
+  aCtx.fillRect(0, 456, 512, 56);
   // Wooden framing beams (Assamese Ikra architecture nod)
   aCtx.fillStyle = '#4e3524';
   aCtx.fillRect(0, 200, 512, 14);
@@ -1126,23 +1431,35 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
       aCtx.fillRect(wx, wy, 60, 88);
       aCtx.fillStyle = '#20323a';
       aCtx.fillRect(wx + 8, wy + 8, 44, 72);
+      // Teak shutter louvers
+      aCtx.fillStyle = '#6d4c33';
+      aCtx.fillRect(wx - 10, wy + 4, 10, 80);
+      aCtx.fillRect(wx + 60, wy + 4, 10, 80);
       aCtx.strokeStyle = '#6d4c33';
       aCtx.lineWidth = 4;
       aCtx.strokeRect(wx + 4, wy + 4, 52, 80);
       aHCtx.fillStyle = '#383838';
       aHCtx.fillRect(wx, wy, 60, 88);
+      if ((row + col) % 2 === 0) {
+        aECtx.fillStyle = '#ffc773';
+        aECtx.fillRect(wx + 10, wy + 10, 40, 68);
+      }
     }
   }
   const buildingAssamHouse = finalizeTex(ac, aniso, true, 1, 1);
   const buildingAssamHouseNormal = finalizeTex(heightCanvasToNormalCanvas(ah, 2.2), aniso, false, 1, 1);
+  const buildingAssamHouseEmissive = finalizeTex(ae, aniso, true, 1, 1);
 
   // 7. Civic / Dispur Sandstone Secretariat Facade (512x512)
   const [vc, vCtx] = createCanvas(512, 512);
   const [vh, vHCtx] = createCanvas(512, 512);
+  const [ve, vECtx] = createCanvas(512, 512);
   vCtx.fillStyle = '#d9ccb4';
   vCtx.fillRect(0, 0, 512, 512);
   vHCtx.fillStyle = '#c8c8c8';
   vHCtx.fillRect(0, 0, 512, 512);
+  vECtx.fillStyle = '#000000';
+  vECtx.fillRect(0, 0, 512, 512);
   for (let row = 0; row < 4; row++) {
     const y = row * 128;
     vCtx.fillStyle = '#995338';
@@ -1159,14 +1476,20 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
       vCtx.fillRect(col * 128 + 4, y + 16, 16, 112);
       vHCtx.fillStyle = '#ffffff';
       vHCtx.fillRect(col * 128 + 4, y + 16, 16, 112);
+      if ((row + col) % 3 !== 0) {
+        vECtx.fillStyle = '#d9e6ff';
+        vECtx.fillRect(wx + 6, y + 38, 68, 62);
+      }
     }
   }
   const buildingCivic = finalizeTex(vc, aniso, true, 1, 1);
   const buildingCivicNormal = finalizeTex(heightCanvasToNormalCanvas(vh, 2.8), aniso, false, 1, 1);
+  const buildingCivicEmissive = finalizeTex(ve, aniso, true, 1, 1);
 
-  // 8. Corrugated CGI Tin Roof Texture (classic Assam red/green/galvanized sheeting)
+  // 8. Corrugated CGI Tin Roof Texture (classic Assam weathered red/green/galvanized sheeting)
   const [rfC, rfCtx] = createCanvas(256, 256);
   const [rfH, rfHCtx] = createCanvas(256, 256);
+  const rfRand = seededRand(321);
   for (let x = 0; x < 256; x++) {
     const wave = Math.sin((x / 16) * Math.PI * 2);
     const v = Math.floor(110 + wave * 34);
@@ -1175,6 +1498,11 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
     const hv = Math.floor(128 + wave * 110);
     rfHCtx.fillStyle = `rgb(${hv},${hv},${hv})`;
     rfHCtx.fillRect(x, 0, 1, 256);
+  }
+  for (let i = 0; i < 24; i++) {
+    const rx = rfRand() * 256;
+    rfCtx.fillStyle = i % 2 === 0 ? 'rgba(68,46,26,0.2)' : 'rgba(38,54,32,0.16)';
+    rfCtx.fillRect(rx, 0, 6 + rfRand() * 14, 256);
   }
   const corrugatedRoof = finalizeTex(rfC, aniso, true, 2, 2);
   const corrugatedRoofNormal = finalizeTex(heightCanvasToNormalCanvas(rfH, 2.5), aniso, false, 2, 2);
@@ -1235,7 +1563,12 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
 
   const treeLeafAlpha = buildTreeLeafClusterTexture();
   const palmFrondAlpha = buildPalmFrondTexture();
+  const bambooAlpha = buildBambooTexture();
+  const grassTuftAlpha = buildGrassTuftTexture();
   const bushAlpha = buildBushTexture();
+  const asphaltWetPuddleRough = buildWetPuddleRoughnessTexture();
+  const streetLightPool = buildStreetLightPoolTexture();
+  const drainGrate = buildDrainGrateTexture();
   const gaugeClusterCar = buildGaugeClusterCar();
   const gaugeClusterBike = buildGaugeClusterBike();
   const infotainmentScreen = buildInfotainmentTexture();
@@ -1251,9 +1584,11 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
     asphaltSecondary: sAsp.albedo,
     asphaltLocal: lAsp.albedo,
     asphaltNormal: pAsp.normal,
+    asphaltWetPuddleRough,
     medianKerb,
     paverAlbedo,
     paverNormal,
+    drainGrate,
     terrain,
     terrainNormal,
     buildingCommercial,
@@ -1262,15 +1597,21 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
     buildingCommercialRough,
     buildingResidential,
     buildingResidentialNormal,
+    buildingResidentialEmissive,
+    buildingResidentialRough,
     buildingAssamHouse,
     buildingAssamHouseNormal,
+    buildingAssamHouseEmissive,
     buildingCivic,
     buildingCivicNormal,
+    buildingCivicEmissive,
     corrugatedRoof,
     corrugatedRoofNormal,
     waterNormal,
     treeLeafAlpha,
     palmFrondAlpha,
+    bambooAlpha,
+    grassTuftAlpha,
     bushAlpha,
     dashLeather,
     gaugeClusterCar,
@@ -1278,19 +1619,24 @@ export function createPbrTextures(maxAniso: number): PbrTextureSet {
     infotainmentScreen,
     tireTreadNormal,
     contactShadow,
+    streetLightPool,
     shopSigns,
     dispose: () => {
       [
         pack.asphaltPrimary, pack.asphaltPrimaryRough, pack.asphaltDualOneWay, pack.asphaltDualOneWayRough,
         pack.asphaltDivided4Lane, pack.asphaltDivided4LaneRough, pack.asphaltSecondary, pack.asphaltLocal,
-        pack.asphaltNormal, pack.medianKerb, pack.paverAlbedo, pack.paverNormal, pack.terrain, pack.terrainNormal,
+        pack.asphaltNormal, pack.asphaltWetPuddleRough, pack.medianKerb, pack.paverAlbedo, pack.paverNormal,
+        pack.drainGrate, pack.terrain, pack.terrainNormal,
         pack.buildingCommercial, pack.buildingCommercialNormal, pack.buildingCommercialEmissive,
         pack.buildingCommercialRough, pack.buildingResidential, pack.buildingResidentialNormal,
-        pack.buildingAssamHouse, pack.buildingAssamHouseNormal, pack.buildingCivic,
-        pack.buildingCivicNormal, pack.corrugatedRoof, pack.corrugatedRoofNormal,
-        pack.waterNormal, pack.treeLeafAlpha, pack.palmFrondAlpha, pack.bushAlpha,
+        pack.buildingResidentialEmissive, pack.buildingResidentialRough,
+        pack.buildingAssamHouse, pack.buildingAssamHouseNormal, pack.buildingAssamHouseEmissive,
+        pack.buildingCivic, pack.buildingCivicNormal, pack.buildingCivicEmissive,
+        pack.corrugatedRoof, pack.corrugatedRoofNormal,
+        pack.waterNormal, pack.treeLeafAlpha, pack.palmFrondAlpha, pack.bambooAlpha,
+        pack.grassTuftAlpha, pack.bushAlpha,
         pack.dashLeather, pack.gaugeClusterCar, pack.gaugeClusterBike, pack.infotainmentScreen,
-        pack.tireTreadNormal, pack.contactShadow, ...pack.shopSigns,
+        pack.tireTreadNormal, pack.contactShadow, pack.streetLightPool, ...pack.shopSigns,
       ].forEach((t) => t.dispose());
     },
   };

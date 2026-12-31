@@ -72,10 +72,54 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const WeatherIcon = hud.weather === 'fog' ? CloudFog : hud.weather === 'rain' || hud.weather === 'monsoon' ? CloudRain : Sun;
   const TimeIcon = hud.timeOfDay === 'night' ? Moon : Sun;
 
+  const isRaining = hud.weather === 'rain' || hud.weather === 'monsoon';
+  const showCockpitRain = hud.cameraMode === 'cockpit' && isRaining;
+
   return (
     <div className="fixed inset-0 z-10 pointer-events-none flex flex-col justify-between p-3 sm:p-5">
+      {/* Subtle cockpit windshield rain droplets & animated wipers (clear center view) */}
+      {showCockpitRain && (
+        <div className="fixed inset-0 z-0 pointer-events-none overflow-hidden" aria-hidden="true">
+          <svg viewBox="0 0 1440 900" className="w-full h-full opacity-55" preserveAspectRatio="none">
+            <g fill="rgba(220, 238, 255, 0.45)">
+              <ellipse cx="110" cy="140" rx="2.5" ry="9" />
+              <ellipse cx="215" cy="240" rx="2" ry="7" />
+              <ellipse cx="165" cy="360" rx="2.5" ry="11" />
+              <ellipse cx="320" cy="120" rx="1.8" ry="8" />
+              <ellipse cx="1140" cy="150" rx="2.5" ry="10" />
+              <ellipse cx="1230" cy="290" rx="2" ry="8" />
+              <ellipse cx="1310" cy="180" rx="2.5" ry="9" />
+              <ellipse cx="1350" cy="380" rx="2.2" ry="11" />
+              <ellipse cx="480" cy="95" rx="1.8" ry="6" />
+              <ellipse cx="960" cy="105" rx="2" ry="7" />
+              {hud.weather === 'monsoon' && (
+                <>
+                  <ellipse cx="260" cy="420" rx="2.2" ry="12" />
+                  <ellipse cx="410" cy="210" rx="1.8" ry="9" />
+                  <ellipse cx="1020" cy="260" rx="2" ry="10" />
+                  <ellipse cx="1190" cy="430" rx="2.4" ry="13" />
+                  <ellipse cx="80" cy="290" rx="2" ry="10" />
+                </>
+              )}
+            </g>
+          </svg>
+          <div className="absolute bottom-[-6%] left-[27%] w-2 h-[42%]">
+            <div className={hud.weather === 'monsoon' ? 'cockpit-wiper-fast w-full h-full flex flex-col items-center' : 'cockpit-wiper w-full h-full flex flex-col items-center'}>
+              <div className="w-1 h-[68%] bg-[#12161a]/92 rounded-t-full shadow" />
+              <div className="w-2.5 h-[32%] bg-[#181d22]/95 rounded-b-sm" />
+            </div>
+          </div>
+          <div className="absolute bottom-[-6%] left-[63%] w-2 h-[40%]">
+            <div className={hud.weather === 'monsoon' ? 'cockpit-wiper-fast w-full h-full flex flex-col items-center' : 'cockpit-wiper w-full h-full flex flex-col items-center'}>
+              <div className="w-1 h-[68%] bg-[#12161a]/92 rounded-t-full shadow" />
+              <div className="w-2.5 h-[32%] bg-[#181d22]/95 rounded-b-sm" />
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Top Row: Location/Compass (left) + Utility Icons (right) */}
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex items-start justify-between gap-2 relative z-10">
         {/* Top-Left Location & Navigation Readout */}
         <div className="hud-panel rounded-md px-2.5 sm:px-3.5 py-2 sm:py-2.5 min-w-0 max-w-[180px] sm:max-w-[330px]">
           <div className="flex items-center gap-1.5 text-[11px] sm:text-xs text-[#e8a33d] font-medium">

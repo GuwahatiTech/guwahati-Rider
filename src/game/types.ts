@@ -22,6 +22,62 @@ export type TrafficDensity = 'low' | 'medium' | 'high';
 export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
 export type IndicatorState = 'off' | 'left' | 'right' | 'hazard';
 
+export type ShadowQuality = 'off' | 'low' | 'medium' | 'high';
+export type TextureQuality = 'low' | 'medium' | 'high';
+export type ReflectionQuality = 'low' | 'medium' | 'high';
+export type ViewDistanceLevel = 'near' | 'medium' | 'far' | 'ultra';
+export type VegetationDensityLevel = 'low' | 'medium' | 'high' | 'ultra';
+export type AmbientOcclusionLevel = 'off' | 'low' | 'high';
+
+export interface GraphicsOptions {
+  shadowQuality: ShadowQuality;
+  textureQuality: TextureQuality;
+  reflectionQuality: ReflectionQuality;
+  viewDistance: ViewDistanceLevel;
+  vegetationDensity: VegetationDensityLevel;
+  antiAliasing: boolean;
+  ambientOcclusion: AmbientOcclusionLevel;
+}
+
+export const GRAPHICS_PRESET_DEFAULTS: Record<Exclude<GraphicsQuality, 'auto'>, GraphicsOptions> = {
+  low: {
+    shadowQuality: 'off',
+    textureQuality: 'low',
+    reflectionQuality: 'low',
+    viewDistance: 'near',
+    vegetationDensity: 'low',
+    antiAliasing: false,
+    ambientOcclusion: 'off',
+  },
+  medium: {
+    shadowQuality: 'low',
+    textureQuality: 'medium',
+    reflectionQuality: 'medium',
+    viewDistance: 'medium',
+    vegetationDensity: 'medium',
+    antiAliasing: true,
+    ambientOcclusion: 'low',
+  },
+  high: {
+    shadowQuality: 'medium',
+    textureQuality: 'high',
+    reflectionQuality: 'high',
+    viewDistance: 'far',
+    vegetationDensity: 'high',
+    antiAliasing: true,
+    ambientOcclusion: 'high',
+  },
+  ultra: {
+    shadowQuality: 'high',
+    textureQuality: 'high',
+    reflectionQuality: 'high',
+    viewDistance: 'ultra',
+    vegetationDensity: 'ultra',
+    antiAliasing: true,
+    ambientOcclusion: 'high',
+  },
+};
+
 export interface VehiclePaintOption {
   id: string;
   name: string;
@@ -89,6 +145,7 @@ export interface GameSettings {
   weather: WeatherMode;
   trafficDensity: TrafficDensity;
   graphicsQuality: GraphicsQuality;
+  graphics?: GraphicsOptions;
   muted: boolean;
 }
 

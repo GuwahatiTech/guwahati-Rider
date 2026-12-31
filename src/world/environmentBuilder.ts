@@ -17,13 +17,24 @@ export interface SignalMeshGroup {
   greenMat: THREE.MeshBasicMaterial;
 }
 
+export interface VegetationInstanceEntry {
+  mesh: THREE.InstancedMesh;
+  maxCount: number;
+}
+
 export interface BuiltGuwahatiWorld {
   root: THREE.Group;
   colliders: BuildingCollider[];
   signalMeshes: SignalMeshGroup[];
   streetLightBulbMat: THREE.MeshStandardMaterial;
+  streetLightPoolMat: THREE.MeshBasicMaterial;
   commercialBuildingMat: THREE.MeshStandardMaterial;
+  buildingEmissiveMats: THREE.MeshStandardMaterial[];
   roadMaterials: THREE.MeshStandardMaterial[];
+  roadDryRoughMaps: (THREE.CanvasTexture | null)[];
+  aoStripMeshes: THREE.InstancedMesh[];
+  vegetationEntries: VegetationInstanceEntry[];
+  windUniform: { value: number };
   riverWaterNormal: THREE.CanvasTexture | null;
   routeLineMesh: THREE.Mesh;
   routeBeacon: THREE.Mesh;
@@ -106,20 +117,20 @@ export function buildGuwahatiEnvironment(
   root.add(terrain);
   disposables.push(terrainGeo, terrainMat);
 
-  // Distant layered green hills (Narakasur, Basistha, Nilachal & Meghalaya foothills)
-  const hillMatNear = new THREE.MeshStandardMaterial({ color: 0x385038, roughness: 0.96, metalness: 0 });
-  const hillMatFar = new THREE.MeshStandardMaterial({ color: 0x455f52, roughness: 0.98, metalness: 0 });
-  const hillGeo = new THREE.ConeGeometry(1, 1, 11);
+  // Distant layered rolling green hills (Narakasur, Basistha, Nilachal & Meghalaya foothills)
+  const hillMatNear = new THREE.MeshStandardMaterial({ color: 0x2d4332, roughness: 0.96, metalness: 0 });
+  const hillMatFar = new THREE.MeshStandardMaterial({ color: 0x3b5349, roughness: 0.98, metalness: 0 });
+  const hillGeo = new THREE.SphereGeometry(1, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55);
   disposables.push(hillMatNear, hillMatFar, hillGeo);
-  for (let i = 0; i < 36; i++) {
-    const ang = (i / 36) * Math.PI * 2;
+  for (let i = 0; i < 40; i++) {
+    const ang = (i / 40) * Math.PI * 2;
     const isFar = i % 2 === 0;
-    const dist = (isFar ? 7800 : 6200) + hash2(i, 3) * 1600;
+    const dist = (isFar ? 7600 : 6100) + hash2(i, 3) * 1500;
     const hill = new THREE.Mesh(hillGeo, isFar ? hillMatFar : hillMatNear);
-    const w = (isFar ? 1350 : 960) + hash2(i, 7) * 900;
-    const h = (isFar ? 320 : 210) + hash2(i, 11) * 290;
-    hill.scale.set(w, h, w * (0.72 + hash2(i, 5) * 0.52));
-    hill.position.set(Math.cos(ang) * dist, h * 0.4, Math.sin(ang) * dist);
+    const w = (isFar ? 1850 : 1320) + hash2(i, 7) * 950;
+    const h = (isFar ? 290 : 185) + hash2(i, 11) * 210;
+    hill.scale.set(w, h, w * (0.68 + hash2(i, 5) * 0.45));
+    hill.position.set(Math.cos(ang) * dist, -12, Math.sin(ang) * dist);
     hill.rotation.y = ang + hash2(i, 9);
     root.add(hill);
   }
@@ -230,16 +241,23 @@ export function buildGuwahatiEnvironment(
   const matShoulder = new THREE.MeshStandardMaterial({
     map: textures.paverAlbedo,
     normalMap: textures.paverNormal,
-    normalScale: new THREE.Vector2(0.7, 0.7),
-    color: 0xd8d3c8,
-    roughness: 0.9,
-    metalness: 0.02,
+    normalScale: new THREE.Vector2(0.85, 0.85),
+    color: 0xb7b1a6,
+    roughness: 0.94,
+    metalness: 0.01,
     side: THREE.FrontSide,
     polygonOffset: true,
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
   const roadMaterials = [matPrimary, matDualOneWay, matDivided4Lane, matSecondary, matLocal];
+  const roadDryRoughMaps: (THREE.CanvasTexture | null)[] = [
+    textures.asphaltPrimaryRough,
+    textures.asphaltDualOneWayRough,
+    textures.asphaltDivided4LaneRough,
+    null,
+    null,
+  ];
   const curbMat = new THREE.MeshStandardMaterial({ color: 0xb7b1a5, roughness: 0.88 });
   const medianKerbMat = new THREE.MeshStandardMaterial({ map: textures.medianKerb, roughness: 0.78, metalness: 0.04 });
   const dividerConcreteMat = new THREE.MeshStandardMaterial({ color: 0xb5afa3, roughness: 0.86 });
@@ -272,7 +290,9 @@ export function buildGuwahatiEnvironment(
   const curbIdx: number[] = [];
 
   const pierGeo = new THREE.CylinderGeometry(0.65, 0.8, 1, 10);
+  const pierCapGeo = new THREE.BoxGeometry(5.8, 0.85, 1.85);
   const pierMatrices: THREE.Matrix4[] = [];
+  const pierCapMatrices: THREE.Matrix4[] = [];
   const dividerKerbGeo = new THREE.BoxGeometry(1, 1, 1);
   const dividerCoreGeo = new THREE.BoxGeometry(1, 1, 1);
   const reflectorGeo = new THREE.BoxGeometry(0.14, 0.26, 0.14);
@@ -282,7 +302,7 @@ export function buildGuwahatiEnvironment(
   const medianGrassMatrices: THREE.Matrix4[] = [];
   const medianCapMatrices: THREE.Matrix4[] = [];
   const medianReflectorMatrices: THREE.Matrix4[] = [];
-  disposables.push(pierGeo, dividerKerbGeo, dividerCoreGeo, reflectorGeo, capGeo);
+  disposables.push(pierGeo, pierCapGeo, dividerKerbGeo, dividerCoreGeo, reflectorGeo, capGeo);
 
   const tmpMat = new THREE.Matrix4();
   const tmpQuat = new THREE.Quaternion();
@@ -321,12 +341,7 @@ export function buildGuwahatiEnvironment(
     }
     const safeTotal = Math.max(1, total);
     const elevs = road.n.map((nid, idx) => getRoadNodeElevation(nid, road, cum[idx] / safeTotal));
-    const baseLayerBias =
-      bucketKey === 'dualOneWay' || bucketKey === 'divided4Lane' || bucketKey === 'primary'
-        ? 0.14
-        : bucketKey === 'secondary'
-          ? 0.10
-          : 0.06;
+    const baseLayerBias = network.getRoadSurfaceBias(rIdx);
 
     let runningV = 0;
     let runningShV = 0;
@@ -428,6 +443,13 @@ export function buildGuwahatiEnvironment(
           tmpScale.set(1, y, 1);
           tmpMat.compose(tmpVec, tmpQuat, tmpScale);
           pierMatrices.push(tmpMat.clone());
+
+          // Structural concrete pier cap crosshead under flyover soffit slab
+          tmpVec.set(cx, y - 0.58, cz);
+          tmpQuat.setFromAxisAngle(upAxis, Math.atan2(tx, tz));
+          tmpScale.set(Math.min(1.5, Math.max(0.85, (hw * 1.4) / 5.8)), 1, 1);
+          tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+          pierCapMatrices.push(tmpMat.clone());
         }
       }
     }
@@ -473,6 +495,13 @@ export function buildGuwahatiEnvironment(
     piers.instanceMatrix.needsUpdate = true;
     piers.computeBoundingSphere();
     root.add(piers);
+  }
+  if (pierCapMatrices.length) {
+    const pierCaps = new THREE.InstancedMesh(pierCapGeo, curbMat, pierCapMatrices.length);
+    pierCapMatrices.forEach((m, i) => pierCaps.setMatrixAt(i, m));
+    pierCaps.instanceMatrix.needsUpdate = true;
+    pierCaps.computeBoundingSphere();
+    root.add(pierCaps);
   }
 
   // Build physical Indian central road dividers from classified median segments
@@ -607,14 +636,21 @@ export function buildGuwahatiEnvironment(
     map: textures.buildingResidential,
     normalMap: textures.buildingResidentialNormal,
     normalScale: new THREE.Vector2(0.85, 0.85),
+    roughnessMap: textures.buildingResidentialRough,
+    emissive: 0xffd28c,
+    emissiveMap: textures.buildingResidentialEmissive,
+    emissiveIntensity: 0.06,
     color: 0xffffff,
-    roughness: 0.88,
-    metalness: 0.02,
+    roughness: 0.92,
+    metalness: 0.03,
   });
   const assamHouseMat = new THREE.MeshStandardMaterial({
     map: textures.buildingAssamHouse,
     normalMap: textures.buildingAssamHouseNormal,
     normalScale: new THREE.Vector2(0.75, 0.75),
+    emissive: 0xffc773,
+    emissiveMap: textures.buildingAssamHouseEmissive,
+    emissiveIntensity: 0.06,
     color: 0xffffff,
     roughness: 0.9,
     metalness: 0.01,
@@ -623,10 +659,14 @@ export function buildGuwahatiEnvironment(
     map: textures.buildingCivic,
     normalMap: textures.buildingCivicNormal,
     normalScale: new THREE.Vector2(0.85, 0.85),
+    emissive: 0xdce8ff,
+    emissiveMap: textures.buildingCivicEmissive,
+    emissiveIntensity: 0.05,
     color: 0xffffff,
     roughness: 0.82,
     metalness: 0.04,
   });
+  const buildingEmissiveMats = [commercialMat, residentialMat, assamHouseMat, civicMat];
   const roofMat = new THREE.MeshStandardMaterial({
     map: textures.corrugatedRoof,
     normalMap: textures.corrugatedRoofNormal,
@@ -637,7 +677,20 @@ export function buildGuwahatiEnvironment(
   });
   const parapetMat = new THREE.MeshStandardMaterial({ color: 0xc2b9aa, roughness: 0.88 });
   const sintexMat = new THREE.MeshStandardMaterial({ color: 0x16191c, roughness: 0.46, metalness: 0.08 });
-  disposables.push(commercialMat, residentialMat, assamHouseMat, civicMat, roofMat, parapetMat, sintexMat);
+  const awningMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0.05 });
+  const aoStripMat = new THREE.MeshBasicMaterial({
+    color: 0x090b0c,
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  disposables.push(
+    commercialMat, residentialMat, assamHouseMat, civicMat, roofMat,
+    parapetMat, sintexMat, awningMat, aoStripMat,
+  );
 
   // Real OpenStreetMap extruded footprints
   for (const b of network.data.buildings) {
@@ -686,21 +739,44 @@ export function buildGuwahatiEnvironment(
   const boxGeo = new THREE.BoxGeometry(1, 1, 1);
   const parapetGeo = new THREE.BoxGeometry(1.03, 0.55, 1.03);
   const roofGeo = new THREE.ConeGeometry(0.78, 0.36, 4);
+  roofGeo.rotateY(Math.PI / 4);
   const tankGeo = new THREE.CylinderGeometry(0.62, 0.62, 1.35, 10);
+  const tankStandGeo = new THREE.BoxGeometry(1.15, 0.7, 1.15);
+  const mumtyGeo = new THREE.BoxGeometry(2.8, 2.55, 2.6);
+  const awningGeo = new THREE.BoxGeometry(1.45, 0.14, 1);
+  const balconySlabGeo = new THREE.BoxGeometry(0.9, 0.22, 1);
+  const aoStripGeo = new THREE.PlaneGeometry(1, 1);
+  aoStripGeo.rotateX(-Math.PI / 2);
   const signPlaneGeo = new THREE.PlaneGeometry(5.8, 1.42);
+  const drainGrateGeo = new THREE.PlaneGeometry(0.75, 1.05);
+  drainGrateGeo.rotateX(-Math.PI / 2);
 
-  // Curved cobra-head streetlight pole + arm + housing + lens
+  // Curved cobra-head streetlight pole + arm + housing + lens + ground light pool
   const poleGeo = new THREE.CylinderGeometry(0.075, 0.12, 7.6, 8);
   const armGeo = new THREE.BoxGeometry(0.11, 0.11, 1.65);
   const fixtureGeo = new THREE.BoxGeometry(0.36, 0.14, 0.82);
   const bulbGeo = new THREE.BoxGeometry(0.28, 0.06, 0.62);
+  const lightPoolGeo = new THREE.CircleGeometry(4.4, 20);
+  lightPoolGeo.rotateX(-Math.PI / 2);
 
   // Alpha-cutout botanical geometries
   const trunkGeo = new THREE.CylinderGeometry(0.19, 0.34, 4.1, 8);
   const treeCardGeo = buildCurvedTreeCardGeo(6.4, 5.9);
   const palmTrunkGeo = buildCurvedPalmTrunkGeo(8.5);
   const palmFrondGeo = buildPalmFrondGeo(1.38, 3.85);
+  const bambooCardGeo = new THREE.PlaneGeometry(3.4, 8.8);
+  bambooCardGeo.translate(0, 4.4, 0);
+  const grassCardGeo = new THREE.PlaneGeometry(1.25, 0.82);
+  grassCardGeo.translate(0, 0.41, 0);
   const shrubCardGeo = new THREE.PlaneGeometry(2.6, 1.65);
+
+  // Pedestrians, tea stalls, and parked scooters/bikes
+  const pedTorsoGeo = new THREE.CylinderGeometry(0.19, 0.23, 0.72, 7);
+  const pedHeadGeo = new THREE.SphereGeometry(0.14, 7, 6);
+  const pedLegGeo = new THREE.CylinderGeometry(0.14, 0.12, 0.78, 6);
+  const stallBodyGeo = new THREE.BoxGeometry(2.6, 1.05, 1.5);
+  const stallRoofGeo = new THREE.BoxGeometry(3.2, 0.12, 2.3);
+  const parkedBikeGeo = new THREE.BoxGeometry(0.56, 0.92, 1.72);
 
   const commMatrices: THREE.Matrix4[] = [];
   const commColors: THREE.Color[] = [];
@@ -712,12 +788,20 @@ export function buildGuwahatiEnvironment(
   const roofMatrices: THREE.Matrix4[] = [];
   const roofColors: THREE.Color[] = [];
   const tankMatrices: THREE.Matrix4[] = [];
+  const tankStandMatrices: THREE.Matrix4[] = [];
+  const mumtyMatrices: THREE.Matrix4[] = [];
+  const awningMatrices: THREE.Matrix4[] = [];
+  const awningColors: THREE.Color[] = [];
+  const balconyMatrices: THREE.Matrix4[] = [];
+  const aoStripMatrices: THREE.Matrix4[] = [];
+  const drainGrateMatrices: THREE.Matrix4[] = [];
   const shopSignBuckets: THREE.Matrix4[][] = textures.shopSigns.map(() => []);
 
   const poleMatrices: THREE.Matrix4[] = [];
   const armMatrices: THREE.Matrix4[] = [];
   const fixtureMatrices: THREE.Matrix4[] = [];
   const bulbMatrices: THREE.Matrix4[] = [];
+  const lightPoolMatrices: THREE.Matrix4[] = [];
 
   const treeTrunkMatr: THREE.Matrix4[] = [];
   const treeCardMatr: THREE.Matrix4[] = [];
@@ -725,14 +809,30 @@ export function buildGuwahatiEnvironment(
   const palmTrunkMatr: THREE.Matrix4[] = [];
   const palmFrondMatr: THREE.Matrix4[] = [];
   const palmFrondColors: THREE.Color[] = [];
+  const bambooMatr: THREE.Matrix4[] = [];
+  const bambooColors: THREE.Color[] = [];
+  const grassMatr: THREE.Matrix4[] = [];
   const shrubMatr: THREE.Matrix4[] = [];
+
+  const pedTorsoMatr: THREE.Matrix4[] = [];
+  const pedTorsoColors: THREE.Color[] = [];
+  const pedHeadMatr: THREE.Matrix4[] = [];
+  const pedLegMatr: THREE.Matrix4[] = [];
+  const stallBodyMatr: THREE.Matrix4[] = [];
+  const stallRoofMatr: THREE.Matrix4[] = [];
+  const stallRoofColors: THREE.Color[] = [];
+  const parkedBikeMatr: THREE.Matrix4[] = [];
+  const parkedBikeColors: THREE.Color[] = [];
 
   const commPalette = [0xf2ece0, 0xe8dfd0, 0xd9d6ce, 0xe4d5c3, 0xd4dcdd, 0xead8c8];
   const resPalette = [0xece2d2, 0xe0d2be, 0xd8c2af, 0xcad3d2, 0xe3d1c6, 0xcbd5c2, 0xe6dac4];
   const assamPalette = [0xf2ead6, 0xe9dfc5, 0xebd9be, 0xdfe4d3];
   const cgiRoofPalette = [0xb9533f, 0x9c4534, 0x4b7454, 0x899297, 0xaa6142];
+  const awningPalette = [0x1c5947, 0x7c2724, 0x1e4268, 0xb86f22, 0x4e3529, 0x2c6375];
+  const pedShirtPalette = [0xd64a38, 0x2b6cb0, 0xe8a33d, 0xf2eee6, 0x2d8560, 0x8c3b68, 0x3b444e, 0xd47d2a];
   const leafTintPalette = [0xdbe8ce, 0xc6ddb2, 0xe4eed2, 0xbad3a8, 0xd2e1c1];
   const palmTintPalette = [0xd8e8c4, 0xc2d8aa, 0xe0ecc9];
+  const bambooTintPalette = [0xd8e6bd, 0xc2d89a, 0xe6f0cc];
 
   const isClearOfRoads = (x: number, z: number, minPad: number) => {
     const m = network.findNearestRoad(x, z, 1);
@@ -785,7 +885,27 @@ export function buildGuwahatiEnvironment(
           tmpVec.set(lx - nx * side * 1.48, 7.36, lz - nz * side * 1.48);
           tmpMat.compose(tmpVec, tmpQuat, tmpScale);
           bulbMatrices.push(tmpMat.clone());
+
+          if (lightPoolMatrices.length < 1800) {
+            tmpVec.set(lx - nx * side * 2.1, 0.175, lz - nz * side * 2.1);
+            tmpQuat.identity();
+            tmpScale.set(1, 1, 1);
+            tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+            lightPoolMatrices.push(tmpMat.clone());
+          }
         }
+      }
+
+      // Cast-iron stormwater drainage grates near outer kerb on major roads
+      if (isMajor && segLen > 24 && drainGrateMatrices.length < 480) {
+        const dt = 0.5;
+        const gx = ax + (bx - ax) * dt + nx * (effW * 0.5 - 0.52);
+        const gz = az + (bz - az) * dt + nz * (effW * 0.5 - 0.52);
+        tmpQuat.setFromAxisAngle(upAxis, yaw);
+        tmpVec.set(gx, 0.165, gz);
+        tmpScale.set(1, 1, 1);
+        tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+        drainGrateMatrices.push(tmpMat.clone());
       }
 
       // Buildings, signboards, water tanks, alpha-cutout trees, palms & shrubs
@@ -803,11 +923,11 @@ export function buildGuwahatiEnvironment(
 
           if (!isClearOfRoads(px, pz, depth * 0.48)) continue;
 
-          if (seed < 0.66) {
+          if (seed < 0.72) {
             const hRand = hash2(px, pz);
             tmpQuat.setFromAxisAngle(upAxis, yaw);
 
-            if (isMajor && seed < 0.36 && commMatrices.length < 440) {
+            if (isMajor && seed < 0.40 && commMatrices.length < 780) {
               // Archetype 1: Commercial Guwahati mid-rise / shopfront + bilingual signboard
               const h = 10.5 + hRand * 12.5;
               tmpVec.set(px, h * 0.5, pz);
@@ -821,29 +941,91 @@ export function buildGuwahatiEnvironment(
               tmpMat.compose(tmpVec, tmpQuat, tmpScale);
               parapetMatrices.push(tmpMat.clone());
 
+              // Ground-floor base AO contact shadow skirt so building sits solidly grounded
+              if (aoStripMatrices.length < 1800) {
+                tmpVec.set(px, 0.04, pz);
+                tmpScale.set(depth + 1.8, 1, width + 1.8);
+                tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                aoStripMatrices.push(tmpMat.clone());
+              }
+
+              // Protruding ground-floor shopfront canopy / awning
+              if (awningMatrices.length < 700) {
+                const awX = px - nx * side * (depth * 0.5 + 0.65);
+                const awZ = pz - nz * side * (depth * 0.5 + 0.65);
+                const awQ = new THREE.Quaternion().setFromAxisAngle(upAxis, yaw).multiply(
+                  new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), side * 0.22),
+                );
+                tmpVec.set(awX, 2.95, awZ);
+                tmpScale.set(1, 1, Math.max(4.5, width - 1.4));
+                tmpMat.compose(tmpVec, awQ, tmpScale);
+                awningMatrices.push(tmpMat.clone());
+                awningColors.push(new THREE.Color(awningPalette[Math.floor(hRand * 97) % awningPalette.length]));
+              }
+
               // Ground-floor bilingual Assamese + English shop signboard facing road
               const signBucketIdx = Math.floor(hRand * 100) % shopSignBuckets.length;
-              if (width > 8.5 && shopSignBuckets[signBucketIdx].length < 48) {
+              if (width > 8.5 && shopSignBuckets[signBucketIdx].length < 72) {
                 const faceYaw = Math.atan2(-nx * side, -nz * side);
                 const sq = new THREE.Quaternion().setFromAxisAngle(upAxis, faceYaw);
                 const sx = px - nx * side * (depth * 0.5 + 0.14);
                 const sz = pz - nz * side * (depth * 0.5 + 0.14);
-                tmpVec.set(sx, 3.65, sz);
+                tmpVec.set(sx, 3.85, sz);
                 tmpScale.set(Math.min(1.08, width / 6.8), 1, 1);
                 tmpMat.compose(tmpVec, sq, tmpScale);
                 shopSignBuckets[signBucketIdx].push(tmpMat.clone());
               }
 
-              // Rooftop Sintex water tank on half the buildings
-              if (hRand > 0.45 && tankMatrices.length < 360) {
-                tmpVec.set(px + dx * (width * 0.22), h + 0.92, pz + dz * (width * 0.22));
+              // Rooftop stair-room / mumty & elevated Sintex water tank
+              if (hRand > 0.35 && mumtyMatrices.length < 480) {
+                tmpVec.set(px - dx * (width * 0.18), h + 1.28, pz - dz * (width * 0.18));
                 tmpScale.set(1, 1, 1);
+                tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                mumtyMatrices.push(tmpMat.clone());
+              }
+              if (hRand > 0.45 && tankMatrices.length < 680) {
+                tmpVec.set(px + dx * (width * 0.22), h + 0.35, pz + dz * (width * 0.22));
+                tmpScale.set(1, 1, 1);
+                tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                tankStandMatrices.push(tmpMat.clone());
+                tmpVec.set(px + dx * (width * 0.22), h + 1.38, pz + dz * (width * 0.22));
                 tmpMat.compose(tmpVec, tmpQuat, tmpScale);
                 tankMatrices.push(tmpMat.clone());
               }
+
+              // Roadside pedestrians & parked motorcycles outside commercial shops
+              if (seed < 0.28 && pedTorsoMatr.length < 360) {
+                const footX = px - nx * side * (depth * 0.5 + 2.15) + dx * ((hRand - 0.5) * 4.5);
+                const footZ = pz - nz * side * (depth * 0.5 + 2.15) + dz * ((hRand - 0.5) * 4.5);
+                if (isClearOfRoads(footX, footZ, 0.7)) {
+                  const pQ = new THREE.Quaternion().setFromAxisAngle(upAxis, hRand * Math.PI * 2);
+                  tmpScale.set(1, 1, 1);
+                  tmpVec.set(footX, 0.4, footZ);
+                  tmpMat.compose(tmpVec, pQ, tmpScale);
+                  pedLegMatr.push(tmpMat.clone());
+                  tmpVec.set(footX, 1.12, footZ);
+                  tmpMat.compose(tmpVec, pQ, tmpScale);
+                  pedTorsoMatr.push(tmpMat.clone());
+                  pedTorsoColors.push(new THREE.Color(pedShirtPalette[Math.floor(hRand * 200) % pedShirtPalette.length]));
+                  tmpVec.set(footX, 1.62, footZ);
+                  tmpMat.compose(tmpVec, pQ, tmpScale);
+                  pedHeadMatr.push(tmpMat.clone());
+                }
+              }
+              if (seed > 0.20 && seed < 0.36 && parkedBikeMatr.length < 280) {
+                const bxP = px - nx * side * (depth * 0.5 + 1.85);
+                const bzP = pz - nz * side * (depth * 0.5 + 1.85);
+                if (isClearOfRoads(bxP, bzP, 1.0)) {
+                  tmpVec.set(bxP, 0.48, bzP);
+                  tmpScale.set(1, 1, 1);
+                  tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                  parkedBikeMatr.push(tmpMat.clone());
+                  parkedBikeColors.push(new THREE.Color(awningPalette[Math.floor(seed * 200) % awningPalette.length]));
+                }
+              }
               colliders.push({ x: px, z: pz, r: Math.min(width, depth) * 0.46 });
-            } else if ((hRand > 0.34 || isMajor) && resMatrices.length < 420) {
-              // Archetype 2: Multi-storey Residential Apartment with balconies + rooftop Sintex tank
+            } else if ((hRand > 0.34 || isMajor) && resMatrices.length < 780) {
+              // Archetype 2: Multi-storey Residential Apartment with 3D balcony slabs + mumty + Sintex tank
               const h = isMajor ? 11 + hRand * 11 : 7.8 + hRand * 8.4;
               tmpVec.set(px, h * 0.5, pz);
               tmpScale.set(depth, h, width);
@@ -856,14 +1038,42 @@ export function buildGuwahatiEnvironment(
               tmpMat.compose(tmpVec, tmpQuat, tmpScale);
               parapetMatrices.push(tmpMat.clone());
 
-              if (tankMatrices.length < 360) {
-                tmpVec.set(px - dx * (width * 0.24), h + 0.92, pz - dz * (width * 0.24));
+              if (aoStripMatrices.length < 1800) {
+                tmpVec.set(px, 0.04, pz);
+                tmpScale.set(depth + 1.8, 1, width + 1.8);
+                tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                aoStripMatrices.push(tmpMat.clone());
+              }
+
+              // Protruding 3D concrete balcony / chajja slab bands facing the street
+              const floors = Math.min(4, Math.max(2, Math.floor(h / 3.4)));
+              for (let fl = 1; fl < floors; fl++) {
+                if (balconyMatrices.length >= 1100) break;
+                const balX = px - nx * side * (depth * 0.5 + 0.4);
+                const balZ = pz - nz * side * (depth * 0.5 + 0.4);
+                tmpVec.set(balX, fl * 3.3, balZ);
+                tmpScale.set(1, 1, width * 0.86);
+                tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                balconyMatrices.push(tmpMat.clone());
+              }
+
+              if (hRand > 0.5 && mumtyMatrices.length < 480) {
+                tmpVec.set(px + dx * (width * 0.16), h + 1.28, pz + dz * (width * 0.16));
                 tmpScale.set(1, 1, 1);
+                tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                mumtyMatrices.push(tmpMat.clone());
+              }
+              if (tankMatrices.length < 680) {
+                tmpVec.set(px - dx * (width * 0.24), h + 0.35, pz - dz * (width * 0.24));
+                tmpScale.set(1, 1, 1);
+                tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                tankStandMatrices.push(tmpMat.clone());
+                tmpVec.set(px - dx * (width * 0.24), h + 1.38, pz - dz * (width * 0.24));
                 tmpMat.compose(tmpVec, tmpQuat, tmpScale);
                 tankMatrices.push(tmpMat.clone());
               }
               colliders.push({ x: px, z: pz, r: Math.min(width, depth) * 0.46 });
-            } else if (assamMatrices.length < 340) {
+            } else if (assamMatrices.length < 560) {
               // Archetype 3: Traditional Assamese house with Ikra trim + corrugated CGI hip roof
               const h = 4.5 + hRand * 2.8;
               tmpVec.set(px, h * 0.5, pz);
@@ -872,19 +1082,44 @@ export function buildGuwahatiEnvironment(
               assamMatrices.push(tmpMat.clone());
               assamColors.push(new THREE.Color(assamPalette[Math.floor(seed * 110) % assamPalette.length]));
 
-              tmpQuat.setFromAxisAngle(upAxis, yaw + Math.PI / 4);
-              const roofH = 6.2;
+              if (aoStripMatrices.length < 1800) {
+                tmpVec.set(px, 0.04, pz);
+                tmpScale.set(depth + 1.6, 1, width + 1.6);
+                tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                aoStripMatrices.push(tmpMat.clone());
+              }
+
+              tmpQuat.setFromAxisAngle(upAxis, yaw);
+              const roofH = 5.4;
               tmpVec.set(px, h + roofH * 0.36 * 0.5 - 0.04, pz);
-              tmpScale.set(depth * 1.1, roofH, width * 1.1);
+              tmpScale.set(depth * 1.02, roofH, width * 1.02);
               tmpMat.compose(tmpVec, tmpQuat, tmpScale);
               roofMatrices.push(tmpMat.clone());
               roofColors.push(new THREE.Color(cgiRoofPalette[Math.floor(hRand * 100) % cgiRoofPalette.length]));
 
               colliders.push({ x: px, z: pz, r: Math.min(width, depth) * 0.46 });
             }
-          } else if (seed >= 0.66 && seed < 0.87 && treeTrunkMatr.length < 780) {
+
+            // Second-row background infill building or lush tree behind road-facing row to eliminate empty grass plains
+            if (isMajor && seed < 0.62 && resMatrices.length < 780) {
+              const bOff = offset + depth + 12 + hash2(px + 9, pz + 3) * 8;
+              const bpx = ax + (bx - ax) * t + nx * side * bOff;
+              const bpz = az + (bz - az) * t + nz * side * bOff;
+              if (isClearOfRoads(bpx, bpz, 8.5)) {
+                const bh = 9 + hash2(bpx, bpz) * 14;
+                const bw = 12 + hash2(bpx + 3, bpz) * 10;
+                const bd = 11 + hash2(bpx, bpz + 5) * 9;
+                tmpQuat.setFromAxisAngle(upAxis, yaw);
+                tmpVec.set(bpx, bh * 0.5, bpz);
+                tmpScale.set(bd, bh, bw);
+                tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                resMatrices.push(tmpMat.clone());
+                resColors.push(new THREE.Color(resPalette[Math.floor(hRand * 140) % resPalette.length]));
+              }
+            }
+          } else if (seed >= 0.72 && seed < 0.87 && treeTrunkMatr.length < 1350) {
             // Alpha-cutout branching Rain / Banyan Tree (3 crossed curved canopy planes)
-            const s = 0.86 + hash2(px + 2, pz) * 0.44;
+            const s = 0.94 + hash2(px + 2, pz) * 0.5;
             const baseYaw = seed * Math.PI * 2;
             tmpQuat.setFromAxisAngle(upAxis, baseYaw);
             tmpVec.set(px, 2.05 * s, pz);
@@ -898,14 +1133,34 @@ export function buildGuwahatiEnvironment(
               const qTilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), p === 2 ? -0.14 : 0.08);
               tmpQuat.setFromAxisAngle(upAxis, cardYaw).multiply(qTilt);
               tmpVec.set(px, (5.15 + (p === 2 ? 0.35 : 0)) * s, pz);
-              tmpScale.set(s * (0.98 + (p % 2) * 0.1), s * 0.94, s);
+              tmpScale.set(s * (1.06 + (p % 2) * 0.12), s * 1.0, s);
               tmpMat.compose(tmpVec, tmpQuat, tmpScale);
               treeCardMatr.push(tmpMat.clone());
               treeCardColors.push(tint);
             }
-          } else if (palmTrunkMatr.length < 240) {
+          } else if (seed >= 0.87 && seed < 0.94 && bambooMatr.length < 520) {
+            // Iconic Assam Bamboo Clump (4 crossed feathery culm clusters + grounded shrub base)
+            const s = 0.9 + hash2(px + 5, pz) * 0.44;
+            const baseYaw = seed * Math.PI * 2;
+            const bTint = new THREE.Color(bambooTintPalette[Math.floor(seed * 80) % bambooTintPalette.length]);
+            for (let bp = 0; bp < 4; bp++) {
+              tmpQuat.setFromAxisAngle(upAxis, baseYaw + (bp * Math.PI) / 4);
+              tmpVec.set(px, 0, pz);
+              tmpScale.set(s * 1.15, s * (0.9 + bp * 0.06), s * 1.15);
+              tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+              bambooMatr.push(tmpMat.clone());
+              bambooColors.push(bTint);
+            }
+            if (shrubMatr.length < 950) {
+              tmpQuat.setFromAxisAngle(upAxis, baseYaw);
+              tmpVec.set(px, 0.72, pz);
+              tmpScale.set(1.25, 0.95, 1.25);
+              tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+              shrubMatr.push(tmpMat.clone());
+            }
+          } else if (palmTrunkMatr.length < 360) {
             // Curved Assam Areca / Coconut Palm with 8 arching pinnate frond blades
-            const s = 0.84 + hash2(px, pz + 4) * 0.34;
+            const s = 0.88 + hash2(px, pz + 4) * 0.36;
             const baseYaw = seed * Math.PI * 2;
             tmpQuat.setFromAxisAngle(upAxis, baseYaw);
             tmpVec.set(px, 0, pz);
@@ -913,7 +1168,6 @@ export function buildGuwahatiEnvironment(
             tmpMat.compose(tmpVec, tmpQuat, tmpScale);
             palmTrunkMatr.push(tmpMat.clone());
 
-            // Top of curved trunk sits offset by sin(PI * 0.85) * 0.48 along local +X
             const swayTop = Math.sin(Math.PI * 0.85) * 0.48 * s;
             const crownX = px + Math.cos(baseYaw) * swayTop;
             const crownZ = pz - Math.sin(baseYaw) * swayTop;
@@ -934,8 +1188,32 @@ export function buildGuwahatiEnvironment(
             }
           }
 
-          // Low roadside tropical shrubs along major avenues
-          if (isMajor && seed > 0.50 && seed < 0.82 && shrubMatr.length < 580) {
+          // Extra green trees tucked behind road-facing row when space is open
+          if (treeTrunkMatr.length < 1350 && seed >= 0.62 && seed < 0.90) {
+            const tx = ax + (bx - ax) * t + nx * side * (offset + depth + 16 + (seed - 0.62) * 28);
+            const tz = az + (bz - az) * t + nz * side * (offset + depth + 16 + (seed - 0.62) * 28);
+            if (isClearOfRoads(tx, tz, 6.0)) {
+              const ts = 1.1 + hash2(tx, tz) * 0.5;
+              const tyaw = seed * Math.PI * 2;
+              tmpQuat.setFromAxisAngle(upAxis, tyaw);
+              tmpVec.set(tx, 2.05 * ts, tz);
+              tmpScale.set(ts, ts, ts);
+              tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+              treeTrunkMatr.push(tmpMat.clone());
+              const tt = new THREE.Color(leafTintPalette[Math.floor(seed * 95) % leafTintPalette.length]);
+              for (let p = 0; p < 3; p++) {
+                tmpQuat.setFromAxisAngle(upAxis, tyaw + (p * Math.PI) / 3);
+                tmpVec.set(tx, 5.2 * ts, tz);
+                tmpScale.set(ts * 1.1, ts * 1.0, ts);
+                tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+                treeCardMatr.push(tmpMat.clone());
+                treeCardColors.push(tt);
+              }
+            }
+          }
+
+          // Low roadside tropical shrubs & wild grass tufts along avenues
+          if (isMajor && seed > 0.50 && seed < 0.82 && shrubMatr.length < 620) {
             const sx = ax + (bx - ax) * t + nx * side * (road.w * 0.5 + 3.15);
             const sz = az + (bz - az) * t + nz * side * (road.w * 0.5 + 3.15);
             for (let sp = 0; sp < 2; sp++) {
@@ -944,6 +1222,32 @@ export function buildGuwahatiEnvironment(
               tmpScale.set(1, 1, 1);
               tmpMat.compose(tmpVec, tmpQuat, tmpScale);
               shrubMatr.push(tmpMat.clone());
+            }
+          }
+          if (seed > 0.44 && seed < 0.94 && grassMatr.length < 950) {
+            const gx = ax + (bx - ax) * t + nx * side * (effW * 0.5 + 2.55 + (seed - 0.44) * 2.0);
+            const gz = az + (bz - az) * t + nz * side * (effW * 0.5 + 2.55 + (seed - 0.44) * 2.0);
+            tmpQuat.setFromAxisAngle(upAxis, seed * Math.PI * 2);
+            tmpVec.set(gx, 0, gz);
+            const gs = 0.8 + hash2(gx, gz) * 0.55;
+            tmpScale.set(gs, gs, gs);
+            tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+            grassMatr.push(tmpMat.clone());
+          }
+          // Authentic roadside tea stall / market kiosk
+          if (isMajor && seed > 0.88 && seed < 0.95 && stallBodyMatr.length < 75) {
+            const kx = ax + (bx - ax) * t + nx * side * (effW * 0.5 + 3.6);
+            const kz = az + (bz - az) * t + nz * side * (effW * 0.5 + 3.6);
+            if (isClearOfRoads(kx, kz, 2.1)) {
+              tmpQuat.setFromAxisAngle(upAxis, yaw);
+              tmpVec.set(kx, 0.52, kz);
+              tmpScale.set(1, 1, 1);
+              tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+              stallBodyMatr.push(tmpMat.clone());
+              tmpVec.set(kx, 2.15, kz);
+              tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+              stallRoofMatr.push(tmpMat.clone());
+              stallRoofColors.push(new THREE.Color(awningPalette[Math.floor(seed * 180) % awningPalette.length]));
             }
           }
         }
@@ -1007,19 +1311,52 @@ export function buildGuwahatiEnvironment(
           tmpVec.set(lx + rx * side * 1.62, my + 7.42, lz + rz * side * 1.62);
           tmpMat.compose(tmpVec, tmpQuat, tmpScale);
           bulbMatrices.push(tmpMat.clone());
+
+          if (lightPoolMatrices.length < 1800) {
+            tmpVec.set(lx + rx * side * 3.1, my + 0.04, lz + rz * side * 3.1);
+            tmpQuat.identity();
+            tmpScale.set(1.15, 1, 1.15);
+            tmpMat.compose(tmpVec, tmpQuat, tmpScale);
+            lightPoolMatrices.push(tmpMat.clone());
+          }
         }
       }
     }
   }
 
-  // Instantiate Buildings
+  const aoStripMeshes: THREE.InstancedMesh[] = [];
+  const vegetationEntries: VegetationInstanceEntry[] = [];
+  const windUniform = { value: 0 };
+
+  const attachWindSway = (mat: THREE.MeshStandardMaterial, amp: number, freq: number) => {
+    mat.onBeforeCompile = (shader) => {
+      shader.uniforms.uWindTime = windUniform;
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <common>',
+        `#include <common>\nuniform float uWindTime;`,
+      );
+      shader.vertexShader = shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        `#include <begin_vertex>
+        float wPhase = 0.0;
+        #ifdef USE_INSTANCING
+          wPhase = instanceMatrix[3][0] * 0.13 + instanceMatrix[3][2] * 0.17;
+        #endif
+        float hFactor = clamp(position.y * 0.28 + 0.25, 0.0, 1.0);
+        transformed.x += sin(uWindTime * ${freq.toFixed(2)} + wPhase) * ${amp.toFixed(3)} * hFactor;
+        transformed.z += cos(uWindTime * ${(freq * 0.82).toFixed(2)} + wPhase * 1.3) * ${(amp * 0.65).toFixed(3)} * hFactor;`,
+      );
+    };
+  };
+
+  // Instantiate Buildings + Architectural Relief
   const addInst = (
     geo: THREE.BufferGeometry,
     mat: THREE.Material,
     matrices: THREE.Matrix4[],
     colors?: THREE.Color[],
-  ) => {
-    if (!matrices.length) return;
+  ): THREE.InstancedMesh | null => {
+    if (!matrices.length) return null;
     const mesh = new THREE.InstancedMesh(geo, mat, matrices.length);
     for (let i = 0; i < matrices.length; i++) {
       mesh.setMatrixAt(i, matrices[i]);
@@ -1029,14 +1366,31 @@ export function buildGuwahatiEnvironment(
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     mesh.computeBoundingSphere();
     root.add(mesh);
+    return mesh;
   };
 
   addInst(boxGeo, commercialMat, commMatrices, commColors);
   addInst(boxGeo, residentialMat, resMatrices, resColors);
   addInst(boxGeo, assamHouseMat, assamMatrices, assamColors);
   addInst(parapetGeo, parapetMat, parapetMatrices);
+  addInst(boxGeo, parapetMat, mumtyMatrices);
   addInst(roofGeo, roofMat, roofMatrices, roofColors);
+  addInst(tankStandGeo, parapetMat, tankStandMatrices);
   addInst(tankGeo, sintexMat, tankMatrices);
+  addInst(awningGeo, awningMat, awningMatrices, awningColors);
+  addInst(balconySlabGeo, parapetMat, balconyMatrices);
+  const aoMesh = addInst(aoStripGeo, aoStripMat, aoStripMatrices);
+  if (aoMesh) aoStripMeshes.push(aoMesh);
+
+  const drainMat = new THREE.MeshStandardMaterial({
+    map: textures.drainGrate,
+    roughness: 0.65,
+    metalness: 0.55,
+    polygonOffset: true,
+    polygonOffsetFactor: -4,
+    polygonOffsetUnits: -4,
+  });
+  addInst(drainGrateGeo, drainMat, drainGrateMatrices);
 
   // Bilingual Assamese + English shopfront signboards
   for (let i = 0; i < shopSignBuckets.length; i++) {
@@ -1050,7 +1404,20 @@ export function buildGuwahatiEnvironment(
     addInst(signPlaneGeo, sMat, shopSignBuckets[i]);
   }
 
-  // Streetlights
+  // Pedestrians, tea stalls & parked scooters along Guwahati shopfronts
+  const pedSkinMat = new THREE.MeshStandardMaterial({ color: 0x8d5b3e, roughness: 0.85 });
+  const pedPantsMat = new THREE.MeshStandardMaterial({ color: 0x262c34, roughness: 0.9 });
+  const pedShirtMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+  const stallWoodMat = new THREE.MeshStandardMaterial({ color: 0x6b4a2e, roughness: 0.9 });
+  const parkedBikeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35, metalness: 0.62 });
+  addInst(pedLegGeo, pedPantsMat, pedLegMatr);
+  addInst(pedTorsoGeo, pedShirtMat, pedTorsoMatr, pedTorsoColors);
+  addInst(pedHeadGeo, pedSkinMat, pedHeadMatr);
+  addInst(stallBodyGeo, stallWoodMat, stallBodyMatr);
+  addInst(stallRoofGeo, awningMat, stallRoofMatr, stallRoofColors);
+  addInst(parkedBikeGeo, parkedBikeMat, parkedBikeMatr, parkedBikeColors);
+
+  // Streetlights + warm night ground light pools
   const poleMat = new THREE.MeshStandardMaterial({ color: 0x353c42, roughness: 0.52, metalness: 0.72 });
   const streetLightBulbMat = new THREE.MeshStandardMaterial({
     color: 0xffeed0,
@@ -1058,12 +1425,21 @@ export function buildGuwahatiEnvironment(
     emissiveIntensity: 0.2,
     roughness: 0.2,
   });
+  const streetLightPoolMat = new THREE.MeshBasicMaterial({
+    map: textures.streetLightPool,
+    color: 0xffc66e,
+    transparent: true,
+    opacity: 0.0,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
   addInst(poleGeo, poleMat, poleMatrices);
   addInst(armGeo, poleMat, armMatrices);
   addInst(fixtureGeo, poleMat, fixtureMatrices);
   addInst(bulbGeo, streetLightBulbMat, bulbMatrices);
+  addInst(lightPoolGeo, streetLightPoolMat, lightPoolMatrices);
 
-  // Alpha-cutout tropical trees, palms & shrubs
+  // Alpha-cutout tropical trees, bamboo, palms, grass & shrubs with wind sway shader
   const barkMat = new THREE.MeshStandardMaterial({ color: 0x52402f, roughness: 0.95 });
   const leafCardMat = new THREE.MeshStandardMaterial({
     map: textures.treeLeafAlpha,
@@ -1079,6 +1455,18 @@ export function buildGuwahatiEnvironment(
     roughness: 0.78,
     metalness: 0.02,
   });
+  const bambooMat = new THREE.MeshStandardMaterial({
+    map: textures.bambooAlpha,
+    alphaTest: 0.36,
+    side: THREE.DoubleSide,
+    roughness: 0.74,
+  });
+  const grassMat = new THREE.MeshStandardMaterial({
+    map: textures.grassTuftAlpha,
+    alphaTest: 0.35,
+    side: THREE.DoubleSide,
+    roughness: 0.9,
+  });
   const shrubMat = new THREE.MeshStandardMaterial({
     map: textures.bushAlpha,
     alphaTest: 0.42,
@@ -1086,17 +1474,31 @@ export function buildGuwahatiEnvironment(
     roughness: 0.88,
   });
 
-  addInst(trunkGeo, barkMat, treeTrunkMatr);
-  addInst(treeCardGeo, leafCardMat, treeCardMatr, treeCardColors);
-  addInst(palmTrunkGeo, barkMat, palmTrunkMatr);
-  addInst(palmFrondGeo, palmFrondMat, palmFrondMatr, palmFrondColors);
-  addInst(shrubCardGeo, shrubMat, shrubMatr);
+  attachWindSway(leafCardMat, 0.14, 1.15);
+  attachWindSway(palmFrondMat, 0.18, 1.35);
+  attachWindSway(bambooMat, 0.22, 1.1);
+  attachWindSway(grassMat, 0.09, 2.2);
+  attachWindSway(shrubMat, 0.06, 1.7);
+
+  const trackVeg = (m: THREE.InstancedMesh | null) => {
+    if (m) vegetationEntries.push({ mesh: m, maxCount: m.count });
+  };
+  trackVeg(addInst(trunkGeo, barkMat, treeTrunkMatr));
+  trackVeg(addInst(treeCardGeo, leafCardMat, treeCardMatr, treeCardColors));
+  trackVeg(addInst(palmTrunkGeo, barkMat, palmTrunkMatr));
+  trackVeg(addInst(palmFrondGeo, palmFrondMat, palmFrondMatr, palmFrondColors));
+  trackVeg(addInst(bambooCardGeo, bambooMat, bambooMatr, bambooColors));
+  trackVeg(addInst(grassCardGeo, grassMat, grassMatr));
+  trackVeg(addInst(shrubCardGeo, shrubMat, shrubMatr));
 
   disposables.push(
-    boxGeo, parapetGeo, roofGeo, tankGeo, signPlaneGeo,
-    poleGeo, armGeo, fixtureGeo, bulbGeo,
-    trunkGeo, treeCardGeo, palmTrunkGeo, palmFrondGeo, shrubCardGeo,
-    poleMat, streetLightBulbMat, barkMat, leafCardMat, palmFrondMat, shrubMat,
+    boxGeo, parapetGeo, roofGeo, tankGeo, tankStandGeo, mumtyGeo, awningGeo, balconySlabGeo,
+    aoStripGeo, signPlaneGeo, drainGrateGeo,
+    poleGeo, armGeo, fixtureGeo, bulbGeo, lightPoolGeo,
+    trunkGeo, treeCardGeo, palmTrunkGeo, palmFrondGeo, bambooCardGeo, grassCardGeo, shrubCardGeo,
+    pedTorsoGeo, pedHeadGeo, pedLegGeo, stallBodyGeo, stallRoofGeo, parkedBikeGeo,
+    drainMat, pedSkinMat, pedPantsMat, pedShirtMat, stallWoodMat, parkedBikeMat,
+    poleMat, streetLightBulbMat, streetLightPoolMat, barkMat, leafCardMat, palmFrondMat, bambooMat, grassMat, shrubMat,
   );
 
   // 5. Overhead Green Indian Highway Signboards (post cleanly outside sign face)
@@ -1315,8 +1717,14 @@ export function buildGuwahatiEnvironment(
     colliders,
     signalMeshes,
     streetLightBulbMat,
+    streetLightPoolMat,
     commercialBuildingMat: commercialMat,
+    buildingEmissiveMats,
     roadMaterials,
+    roadDryRoughMaps,
+    aoStripMeshes,
+    vegetationEntries,
+    windUniform,
     riverWaterNormal,
     routeLineMesh,
     routeBeacon,

@@ -140,6 +140,35 @@ export default function App() {
       engineRef.current = engine;
 
       const params = new URLSearchParams(window.location.search);
+      const timeParam = params.get('time');
+      const weatherParam = params.get('weather');
+      const qualityParam = params.get('quality');
+      const vehParam = params.get('veh');
+      const nextSettings = { ...initialSave.current.settings };
+      let settingsChanged = false;
+      if (timeParam && ['sunrise', 'morning', 'afternoon', 'sunset', 'night'].includes(timeParam)) {
+        nextSettings.timeOfDay = timeParam as GameSettings['timeOfDay'];
+        settingsChanged = true;
+      }
+      if (weatherParam && ['clear', 'fog', 'rain', 'monsoon'].includes(weatherParam)) {
+        nextSettings.weather = weatherParam as GameSettings['weather'];
+        settingsChanged = true;
+      }
+      if (qualityParam && ['auto', 'low', 'medium', 'high', 'ultra'].includes(qualityParam)) {
+        nextSettings.graphicsQuality = qualityParam as GameSettings['graphicsQuality'];
+        nextSettings.graphics = undefined;
+        settingsChanged = true;
+      }
+      if (settingsChanged) {
+        engine.applySettings(nextSettings);
+        setSettings(nextSettings);
+      }
+      if (vehParam) {
+        const vSpec = getVehicleById(vehParam);
+        engine.selectVehicle(vSpec.id, vSpec.defaultPaint);
+        setSelectedVehicleId(vSpec.id);
+        setSelectedPaintHex(vSpec.defaultPaint);
+      }
       const spawnSpot = params.get('spawn');
       if (spawnSpot) {
         engine.teleportToSpot(spawnSpot);
@@ -147,6 +176,11 @@ export default function App() {
       const camParam = params.get('cam');
       if (camParam === 'chase' || camParam === 'cockpit' || camParam === 'orbit') {
         engine.cameraMode = camParam;
+      }
+      const oYaw = params.get('orbitYaw');
+      const oPitch = params.get('orbitPitch');
+      if (oYaw !== null || oPitch !== null) {
+        engine.setOrbitAngles(oYaw ? parseFloat(oYaw) : 0, oPitch ? parseFloat(oPitch) : 0.22);
       }
       if (params.get('autostart') === '1') {
         engine.setMode('playing', false);

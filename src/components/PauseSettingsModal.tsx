@@ -1,6 +1,21 @@
-import React from 'react';
-import { X } from 'lucide-react';
-import type { GameSettings, GraphicsQuality, TimeOfDay, TrafficDensity, TransmissionMode, WeatherMode } from '../game/types';
+import React, { useState } from 'react';
+import { ChevronDown, ChevronUp, X } from 'lucide-react';
+import {
+  GRAPHICS_PRESET_DEFAULTS,
+  type AmbientOcclusionLevel,
+  type GameSettings,
+  type GraphicsOptions,
+  type GraphicsQuality,
+  type ReflectionQuality,
+  type ShadowQuality,
+  type TextureQuality,
+  type TimeOfDay,
+  type TrafficDensity,
+  type TransmissionMode,
+  type VegetationDensityLevel,
+  type ViewDistanceLevel,
+  type WeatherMode,
+} from '../game/types';
 
 interface PauseSettingsModalProps {
   mode: 'paused' | 'settings';
@@ -19,21 +34,23 @@ const OptionGroup = <T extends string>({
   value,
   options,
   onChange,
+  compact = false,
 }: {
   label: string;
   value: T;
   options: { id: T; label: string }[];
   onChange: (val: T) => void;
+  compact?: boolean;
 }) => (
-  <div className="space-y-1.5">
-    <div className="text-xs text-[#f3efe6]/68">{label}</div>
+  <div className={compact ? 'space-y-1' : 'space-y-1.5'}>
+    <div className={compact ? 'text-[11px] text-[#f3efe6]/62' : 'text-xs text-[#f3efe6]/68'}>{label}</div>
     <div className="flex flex-wrap gap-1.5">
       {options.map((opt) => (
         <button
           key={opt.id}
           type="button"
           onClick={() => onChange(opt.id)}
-          className={`px-3 py-1.5 text-xs font-medium rounded border cursor-pointer transition-colors ${
+          className={`${compact ? 'px-2.5 py-1 text-[11px]' : 'px-3 py-1.5 text-xs'} font-medium rounded border cursor-pointer transition-colors ${
             value === opt.id
               ? 'bg-[#e8a33d] border-[#e8a33d] text-[#0e1215]'
               : 'bg-black/30 border-white/15 text-[#f3efe6]/80 hover:border-white/35'
@@ -58,6 +75,26 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
   onReturnTitle,
 }) => {
   const isPause = mode === 'paused';
+  const [showAdvanced, setShowAdvanced] = useState(false);
+
+  const resolvedOpts: GraphicsOptions =
+    settings.graphics ??
+    (settings.graphicsQuality === 'auto'
+      ? GRAPHICS_PRESET_DEFAULTS.high
+      : GRAPHICS_PRESET_DEFAULTS[settings.graphicsQuality]);
+
+  const handlePreset = (graphicsQuality: GraphicsQuality) => {
+    const graphics =
+      graphicsQuality === 'auto'
+        ? undefined
+        : { ...GRAPHICS_PRESET_DEFAULTS[graphicsQuality] };
+    onUpdateSettings({ ...settings, graphicsQuality, graphics });
+  };
+
+  const updateGraphicOpt = <K extends keyof GraphicsOptions>(key: K, val: GraphicsOptions[K]) => {
+    const nextGraphics: GraphicsOptions = { ...resolvedOpts, [key]: val };
+    onUpdateSettings({ ...settings, graphics: nextGraphics });
+  };
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center p-4 bg-black/75">
@@ -135,22 +172,119 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
             onChange={(trafficDensity) => onUpdateSettings({ ...settings, trafficDensity })}
           />
 
-          <div className="space-y-1.5">
+          <div className="space-y-2">
             <OptionGroup<GraphicsQuality>
-              label="Graphics Quality"
+              label="Graphics Preset"
               value={settings.graphicsQuality}
               options={[
                 { id: 'auto', label: 'Auto' },
-                { id: 'low', label: 'Low' },
-                { id: 'medium', label: 'Medium' },
-                { id: 'high', label: 'High' },
-                { id: 'ultra', label: 'Ultra' },
+                { id: 'low', label: 'LOW' },
+                { id: 'medium', label: 'MEDIUM' },
+                { id: 'high', label: 'HIGH' },
+                { id: 'ultra', label: 'ULTRA' },
               ]}
-              onChange={(graphicsQuality) => onUpdateSettings({ ...settings, graphicsQuality })}
+              onChange={handlePreset}
             />
             {settings.graphicsQuality === 'auto' && (
               <div className="text-[11px] text-[#f3efe6]/52">
-                Adapts resolution, shadows, and reflections for your device.
+                Adapts resolution, shadows, reflections, and foliage density for your device.
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="flex items-center justify-between w-full px-3 py-1.5 rounded bg-black/25 border border-white/10 hover:border-white/25 text-xs text-[#f3efe6]/82 cursor-pointer"
+            >
+              <span>Advanced Graphics Controls</span>
+              {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+            </button>
+
+            {showAdvanced && (
+              <div className="p-3 rounded-md bg-black/30 border border-white/10 space-y-2.5">
+                <OptionGroup<ShadowQuality>
+                  compact
+                  label="Shadow Quality"
+                  value={resolvedOpts.shadowQuality}
+                  options={[
+                    { id: 'off', label: 'Off' },
+                    { id: 'low', label: 'Low' },
+                    { id: 'medium', label: 'Medium' },
+                    { id: 'high', label: 'High' },
+                  ]}
+                  onChange={(v) => updateGraphicOpt('shadowQuality', v)}
+                />
+                <OptionGroup<TextureQuality>
+                  compact
+                  label="Texture Quality"
+                  value={resolvedOpts.textureQuality}
+                  options={[
+                    { id: 'low', label: 'Low' },
+                    { id: 'medium', label: 'Medium' },
+                    { id: 'high', label: 'High' },
+                  ]}
+                  onChange={(v) => updateGraphicOpt('textureQuality', v)}
+                />
+                <OptionGroup<ReflectionQuality>
+                  compact
+                  label="Reflection Quality"
+                  value={resolvedOpts.reflectionQuality}
+                  options={[
+                    { id: 'low', label: 'Low' },
+                    { id: 'medium', label: 'Medium' },
+                    { id: 'high', label: 'High' },
+                  ]}
+                  onChange={(v) => updateGraphicOpt('reflectionQuality', v)}
+                />
+                <OptionGroup<ViewDistanceLevel>
+                  compact
+                  label="View Distance"
+                  value={resolvedOpts.viewDistance}
+                  options={[
+                    { id: 'near', label: 'Near' },
+                    { id: 'medium', label: 'Medium' },
+                    { id: 'far', label: 'Far' },
+                    { id: 'ultra', label: 'Ultra' },
+                  ]}
+                  onChange={(v) => updateGraphicOpt('viewDistance', v)}
+                />
+                <OptionGroup<VegetationDensityLevel>
+                  compact
+                  label="Vegetation Density"
+                  value={resolvedOpts.vegetationDensity}
+                  options={[
+                    { id: 'low', label: 'Low' },
+                    { id: 'medium', label: 'Medium' },
+                    { id: 'high', label: 'High' },
+                    { id: 'ultra', label: 'Ultra' },
+                  ]}
+                  onChange={(v) => updateGraphicOpt('vegetationDensity', v)}
+                />
+                <OptionGroup<AmbientOcclusionLevel>
+                  compact
+                  label="Ambient Occlusion"
+                  value={resolvedOpts.ambientOcclusion}
+                  options={[
+                    { id: 'off', label: 'Off' },
+                    { id: 'low', label: 'Low' },
+                    { id: 'high', label: 'High' },
+                  ]}
+                  onChange={(v) => updateGraphicOpt('ambientOcclusion', v)}
+                />
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-[11px] text-[#f3efe6]/68">Anti-Aliasing</span>
+                  <button
+                    type="button"
+                    onClick={() => updateGraphicOpt('antiAliasing', !resolvedOpts.antiAliasing)}
+                    className={`px-3 py-1 text-[11px] font-medium rounded border cursor-pointer ${
+                      resolvedOpts.antiAliasing
+                        ? 'bg-[#e8a33d] border-[#e8a33d] text-[#0e1215]'
+                        : 'bg-black/30 border-white/15 text-[#f3efe6]/80'
+                    }`}
+                  >
+                    {resolvedOpts.antiAliasing ? 'On' : 'Off'}
+                  </button>
+                </div>
               </div>
             )}
           </div>

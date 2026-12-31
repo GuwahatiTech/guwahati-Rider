@@ -114,7 +114,8 @@ export class TrafficSystem {
     const leftZ = -edge.dirX;
     const x = spawnX + leftX * laneOffset;
     const z = spawnZ + leftZ * laneOffset;
-    const y = edge.yA + (edge.yB - edge.yA) * t;
+    const edgeBias = this.network.getRoadSurfaceBias(edge.roadIndex);
+    const y = edge.yA + edgeBias + (edge.yB - edge.yA) * t;
 
     // Prevent overlapping spawns against existing vehicles
     for (let k = 0; k < this.agents.length; k++) {
@@ -166,8 +167,8 @@ export class TrafficSystem {
       mesh,
       fromNode,
       toNode: edge.to,
-      edgeYA: edge.yA,
-      edgeYB: edge.yB,
+      edgeYA: edge.yA + edgeBias,
+      edgeYB: edge.yB + edgeBias,
       t,
       edgeLen: Math.max(1, edge.dist),
       baseSpeed,
@@ -330,8 +331,9 @@ export class TrafficSystem {
           a.curSpeed = Math.min(a.curSpeed, a.baseSpeed * 0.55);
         }
         a.toNode = next.to;
-        a.edgeYA = next.yA;
-        a.edgeYB = next.yB;
+        const nextBias = this.network.getRoadSurfaceBias(next.roadIndex);
+        a.edgeYA = next.yA + nextBias;
+        a.edgeYB = next.yB + nextBias;
         a.edgeLen = Math.max(1, next.dist);
         a.dirX = next.dirX;
         a.dirZ = next.dirZ;

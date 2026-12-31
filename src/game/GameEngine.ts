@@ -9,17 +9,19 @@ import {
   type VehicleState,
 } from './physics';
 import { TrafficSystem } from './trafficSystem';
-import type {
-  CameraMode,
-  GameMode,
-  GameSettings,
-  GraphicsQuality,
-  HudSnapshot,
-  IndicatorState,
-  RouteResult,
-  TimeOfDay,
-  VehicleSpec,
-  WeatherMode,
+import {
+  GRAPHICS_PRESET_DEFAULTS,
+  type CameraMode,
+  type GameMode,
+  type GameSettings,
+  type GraphicsOptions,
+  type GraphicsQuality,
+  type HudSnapshot,
+  type IndicatorState,
+  type RouteResult,
+  type TimeOfDay,
+  type VehicleSpec,
+  type WeatherMode,
 } from './types';
 import { getVehicleById } from './vehicles';
 import { buildGuwahatiEnvironment, type BuiltGuwahatiWorld } from '../world/environmentBuilder';
@@ -125,21 +127,21 @@ const TIME_PRESETS: Record<TimeOfDay, EnvPreset> = {
     buildingGlow: 0.72,
   },
   night: {
-    bg: 0x0e1622,
-    skyZenith: 0x050a14,
-    skyHorizon: 0x162436,
-    cloudCover: 0.25,
-    fog: 0x111c2b,
-    fogDensity: 0.00155,
-    sunColor: 0x9bb8e8,
-    sunIntensity: 0.65,
+    bg: 0x0e1f36,
+    skyZenith: 0x0f2544,
+    skyHorizon: 0x264268,
+    cloudCover: 0.28,
+    fog: 0x162840,
+    fogDensity: 0.00145,
+    sunColor: 0x8fb0e0,
+    sunIntensity: 0.22,
     sunPos: [-180, 240, -160],
-    hemiSky: 0x2b3e5e,
-    hemiGround: 0x1a1e1c,
-    hemiIntensity: 0.62,
-    exposure: 1.18,
-    streetGlow: 2.8,
-    buildingGlow: 1.45,
+    hemiSky: 0x284066,
+    hemiGround: 0x0d1218,
+    hemiIntensity: 0.20,
+    exposure: 0.96,
+    streetGlow: 3.3,
+    buildingGlow: 2.05,
   },
 };
 
@@ -191,6 +193,7 @@ export class GameEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
+  private readonly nightFillLight: THREE.PointLight;
   private readonly textures: PbrTextureSet;
   private readonly sky: SkySystem;
   private readonly world: BuiltGuwahatiWorld;
@@ -322,6 +325,11 @@ export class GameEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
+    // Local warm amber streetlamp fill moving with player at night/sunset
+    this.nightFillLight = new THREE.PointLight(0xffbe66, 0, 48, 1.4);
+    this.nightFillLight.position.set(0, 8, 0);
+    this.scene.add(this.nightFillLight);
+
     // Atmospheric procedural sky dome with Rayleigh/Mie scattering & drifting clouds
     this.sky = createSkyDome();
     this.scene.add(this.sky.mesh);
@@ -350,30 +358,31 @@ export class GameEngine {
     this.scene.add(this.traffic.group);
     this.traffic.initAround(this.state.x, this.state.z, this.settings.trafficDensity);
 
-    // Pooled rain streaks geometry (zero-GC)
-    const dropCount = 420;
+    // Pooled diagonal wind-blown rain streaks geometry (zero-GC)
+    const dropCount = 720;
     this.rainPositions = new Float32Array(dropCount * 6);
     for (let i = 0; i < dropCount; i++) {
-      const rx = (Math.random() - 0.5) * 90;
+      const rx = (Math.random() - 0.5) * 92;
       const ry = Math.random() * 40;
-      const rz = (Math.random() - 0.5) * 90;
+      const rz = (Math.random() - 0.5) * 92;
       const base = i * 6;
       this.rainPositions[base] = rx;
       this.rainPositions[base + 1] = ry;
       this.rainPositions[base + 2] = rz;
-      this.rainPositions[base + 3] = rx - 0.12;
-      this.rainPositions[base + 4] = ry - 1.75;
-      this.rainPositions[base + 5] = rz;
+      this.rainPositions[base + 3] = rx - 0.42;
+      this.rainPositions[base + 4] = ry - 2.1;
+      this.rainPositions[base + 5] = rz - 0.14;
     }
     const rainGeo = new THREE.BufferGeometry();
     rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
-    const rainMat = new THREE.LineBasicMaterial({ color: 0xd9e6f2, transparent: true, opacity: 0.68 });
+    const rainMat = new THREE.LineBasicMaterial({ color: 0xcbdbe8, transparent: true, opacity: 0.4 });
     this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
     this.rainLines.frustumCulled = false;
     this.rainLines.visible = false;
     this.scene.add(this.rainLines);
 
-    // Apply initial atmosphere
+    // Apply initial atmosphere & graphics options
+    this.applyGraphicsOptions();
     this.applyEnvironment();
 
     // Snap camera immediately behind vehicle for first paint
@@ -438,32 +447,79 @@ export class GameEngine {
     this.emitHud();
   }
 
-  public applySettings(next: GameSettings): void {
-    const prevDensity = this.settings.trafficDensity;
-    this.settings = { ...next };
-    this.audio.setMuted(next.muted);
-    this.applyEnvironment();
-    if (prevDensity !== next.trafficDensity) {
-      this.traffic.initAround(this.state.x, this.state.z, next.trafficDensity);
-    }
-    const tier = resolveGraphicsTier(next.graphicsQuality, this.isSoftwareGl);
+  private getEffectiveGraphicsOptions(): GraphicsOptions {
+    if (this.settings.graphics) return this.settings.graphics;
+    const tier = resolveGraphicsTier(this.settings.graphicsQuality, this.isSoftwareGl);
+    return GRAPHICS_PRESET_DEFAULTS[tier];
+  }
+
+  private applyGraphicsOptions(): void {
+    const opts = this.getEffectiveGraphicsOptions();
+    const dpr = window.devicePixelRatio || 1;
     if (!this.isSoftwareGl) {
-      const dpr = window.devicePixelRatio || 1;
-      const ratio =
-        tier === 'low' ? 1.0 : tier === 'medium' ? Math.min(dpr, 1.25) : tier === 'high' ? Math.min(dpr, 1.6) : Math.min(dpr, 2.0);
+      const ratio = opts.antiAliasing
+        ? opts.shadowQuality === 'high'
+          ? Math.min(dpr, 2.0)
+          : opts.shadowQuality === 'medium'
+            ? Math.min(dpr, 1.6)
+            : Math.min(dpr, 1.25)
+        : 1.0;
       this.renderer.setPixelRatio(ratio);
-      const wantShadow = tier !== 'low';
+
+      const wantShadow = opts.shadowQuality !== 'off';
       this.renderer.shadowMap.enabled = wantShadow;
       this.sunLight.castShadow = wantShadow;
-      const sz = tier === 'high' || tier === 'ultra' ? 2048 : 1024;
+      const sz = opts.shadowQuality === 'high' ? 2048 : opts.shadowQuality === 'medium' ? 1024 : 512;
       if (this.sunLight.shadow.mapSize.x !== sz) {
         this.sunLight.shadow.mapSize.set(sz, sz);
         this.sunLight.shadow.map?.dispose();
         this.sunLight.shadow.map = null;
       }
     }
-    this.camera.far = tier === 'ultra' ? 4800 : 4200;
+
+    // Texture anisotropy
+    const maxA = this.renderer.capabilities.getMaxAnisotropy();
+    const aniso = opts.textureQuality === 'high' ? Math.min(8, maxA) : opts.textureQuality === 'medium' ? Math.min(4, maxA) : 1;
+    for (const mat of this.world.roadMaterials) {
+      if (mat.map && mat.map.anisotropy !== aniso) {
+        mat.map.anisotropy = aniso;
+        mat.map.needsUpdate = true;
+      }
+    }
+
+    // View distance
+    this.camera.far =
+      opts.viewDistance === 'ultra' ? 4800 : opts.viewDistance === 'far' ? 3800 : opts.viewDistance === 'medium' ? 2800 : 1900;
     this.camera.updateProjectionMatrix();
+
+    // Vegetation density (live instanced count scaling — zero geometry rebuild!)
+    const vegFrac =
+      opts.vegetationDensity === 'ultra' ? 1.0 : opts.vegetationDensity === 'high' ? 0.85 : opts.vegetationDensity === 'medium' ? 0.62 : 0.35;
+    for (const entry of this.world.vegetationEntries) {
+      entry.mesh.count = Math.max(1, Math.round(entry.maxCount * vegFrac));
+    }
+
+    // Grounded building base ambient occlusion contact skirts
+    const aoOpacity = opts.ambientOcclusion === 'high' ? 0.40 : opts.ambientOcclusion === 'low' ? 0.22 : 0.0;
+    for (const m of this.world.aoStripMeshes) {
+      m.visible = aoOpacity > 0.01;
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.opacity = aoOpacity;
+    }
+  }
+
+  public applySettings(next: GameSettings): void {
+    const prevDensity = this.settings.trafficDensity;
+    this.settings = { ...next };
+    this.audio.setMuted(next.muted);
+    if (next.timeOfDay === 'night' || next.timeOfDay === 'sunset' || next.weather === 'monsoon') {
+      this.headlightsOn = true;
+    }
+    this.applyGraphicsOptions();
+    this.applyEnvironment();
+    if (prevDensity !== next.trafficDensity) {
+      this.traffic.initAround(this.state.x, this.state.z, next.trafficDensity);
+    }
     this.emitHud();
   }
 
@@ -564,7 +620,7 @@ export class GameEngine {
       const leftZ = -match.dirX;
       this.state.x = match.x + leftX * Math.min(2.2, match.road.w * 0.22);
       this.state.z = match.z + leftZ * Math.min(2.2, match.road.w * 0.22);
-      this.state.y = match.y;
+      this.state.y = match.y + this.network.getRoadSurfaceBias(match.roadIndex);
       this.state.yaw = Math.atan2(-match.dirX, -match.dirZ);
     }
     this.state.speed = 0;
@@ -647,25 +703,39 @@ export class GameEngine {
 
   private applyEnvironment(): void {
     const preset = TIME_PRESETS[this.settings.timeOfDay];
+    const opts = this.getEffectiveGraphicsOptions();
     const isFoggy = this.settings.weather === 'fog';
     const isRain = this.settings.weather === 'rain' || this.settings.weather === 'monsoon';
+    const isNight = this.settings.timeOfDay === 'night';
+    const isDusk = this.settings.timeOfDay === 'sunset' || this.settings.timeOfDay === 'sunrise';
+    const refScale = opts.reflectionQuality === 'high' ? 1.25 : opts.reflectionQuality === 'medium' ? 0.92 : 0.48;
 
-    const fogColor = isFoggy ? 0xbfc8cc : isRain ? 0x6f7c86 : preset.fog;
-    const bgColor = isFoggy ? 0xbdc6cb : isRain ? (this.settings.timeOfDay === 'night' ? 0x0b1016 : 0x6a7782) : preset.bg;
-    const fogDensity =
+    const fogColor = isFoggy ? 0xbfc8cc : isRain ? (isNight ? 0x0d1520 : 0x6f7c86) : preset.fog;
+    const bgColor = isFoggy ? 0xbdc6cb : isRain ? (isNight ? 0x0a1017 : 0x6a7782) : preset.bg;
+    const baseFogDensity =
       this.settings.weather === 'fog'
         ? 0.0042
         : this.settings.weather === 'monsoon'
-          ? 0.0028
+          ? 0.0024
           : this.settings.weather === 'rain'
-            ? 0.0019
+            ? 0.0017
             : preset.fogDensity;
+    const viewFogMult =
+      opts.viewDistance === 'ultra' ? 0.85 : opts.viewDistance === 'far' ? 1.0 : opts.viewDistance === 'medium' ? 1.25 : 1.55;
 
     this.scene.background = new THREE.Color(bgColor);
-    this.scene.fog = new THREE.FogExp2(fogColor, fogDensity);
+    this.scene.fog = new THREE.FogExp2(fogColor, baseFogDensity * viewFogMult);
 
     this.sunLight.color.setHex(preset.sunColor);
-    this.sunLight.intensity = isRain ? preset.sunIntensity * 0.55 : isFoggy ? preset.sunIntensity * 0.65 : preset.sunIntensity;
+    const sunWeatherScale =
+      this.settings.weather === 'monsoon'
+        ? 0.24
+        : this.settings.weather === 'rain'
+          ? 0.36
+          : isFoggy
+            ? 0.62
+            : 1.0;
+    this.sunLight.intensity = preset.sunIntensity * sunWeatherScale;
     this.sunLight.position.set(
       this.state.x + preset.sunPos[0],
       preset.sunPos[1],
@@ -674,35 +744,52 @@ export class GameEngine {
     this.sunLight.target.position.set(this.state.x, 0, this.state.z);
     this.hemiLight.color.setHex(preset.hemiSky);
     this.hemiLight.groundColor.setHex(preset.hemiGround);
-    this.hemiLight.intensity = preset.hemiIntensity;
+    this.hemiLight.intensity =
+      preset.hemiIntensity * (opts.ambientOcclusion === 'high' ? 0.92 : 1.04) * (isRain ? 1.08 : 1.0);
     this.renderer.toneMappingExposure = preset.exposure;
 
+    // Streetlight bulbs + subtle soft circular ground light pools + gentle warm road fill light
     this.world.streetLightBulbMat.emissiveIntensity = preset.streetGlow;
-    this.world.commercialBuildingMat.emissiveIntensity = preset.buildingGlow;
+    const poolBase = isNight ? 0.24 : isDusk ? 0.1 : 0.0;
+    this.world.streetLightPoolMat.opacity = Math.min(0.32, poolBase * (isRain ? 1.15 : 1.0));
+    this.nightFillLight.intensity = isNight ? 26 : isDusk ? 8 : 0;
 
-    // Wet asphalt darkening & specular shimmer in rain / monsoon (multiplies with roughnessMap on primary roads)
-    const wetColor = this.settings.weather === 'monsoon' ? 0x6f7780 : this.settings.weather === 'rain' ? 0x9aa2aa : 0xffffff;
-    for (const mat of this.world.roadMaterials) {
-      mat.color.setHex(wetColor);
-      mat.roughness = this.settings.weather === 'monsoon' ? 0.22 : this.settings.weather === 'rain' ? 0.42 : 0.96;
-      mat.metalness = this.settings.weather === 'monsoon' ? 0.36 : this.settings.weather === 'rain' ? 0.18 : 0.04;
+    // All building archetypes glow warmly at dusk/night!
+    for (let i = 0; i < this.world.buildingEmissiveMats.length; i++) {
+      this.world.buildingEmissiveMats[i].emissiveIntensity = preset.buildingGlow * (i === 0 ? 1.12 : 0.88);
     }
 
-    // Metallic clearcoat sky reflections adapt subtly by time of day
+    // Wet asphalt darkening + organic standing puddle roughness map (dark glossy realism without blown-out glare)
+    const wetColor = this.settings.weather === 'monsoon' ? 0x454e59 : this.settings.weather === 'rain' ? 0x67727f : isNight ? 0x7c8899 : 0xffffff;
+    for (let i = 0; i < this.world.roadMaterials.length; i++) {
+      const mat = this.world.roadMaterials[i];
+      mat.color.setHex(wetColor);
+      const targetRoughMap = isRain ? this.textures.asphaltWetPuddleRough : this.world.roadDryRoughMaps[i];
+      if (mat.roughnessMap !== targetRoughMap) {
+        mat.roughnessMap = targetRoughMap;
+        mat.needsUpdate = true;
+      }
+      mat.roughness = this.settings.weather === 'monsoon' ? 0.78 : this.settings.weather === 'rain' ? 0.86 : 0.96;
+      mat.metalness = (this.settings.weather === 'monsoon' ? 0.08 : this.settings.weather === 'rain' ? 0.05 : 0.03) * refScale;
+      mat.envMapIntensity = (isRain ? 0.42 : 0.48) * refScale;
+    }
+
+    // Metallic clearcoat sky reflections adapt by time of day & reflection setting
     this.vehicleRig.paintMat.envMapIntensity =
-      this.settings.timeOfDay === 'night' ? 0.82 : isRain ? 0.98 : 1.28;
+      (isNight ? 0.82 : isRain ? 1.05 : 1.25) * refScale;
 
     this.sunDirVec.set(preset.sunPos[0], preset.sunPos[1], preset.sunPos[2]).normalize();
     this.sky.update(
       this.elapsedSec,
       this.state.x,
       this.state.z,
-      isRain ? 0x455360 : isFoggy ? 0x9aa8b2 : preset.skyZenith,
-      isRain ? 0x76838d : isFoggy ? 0xbfc8cc : preset.skyHorizon,
+      isRain ? (isNight ? 0x071222 : 0x36434f) : isFoggy ? 0x9aa8b2 : preset.skyZenith,
+      isRain ? (isNight ? 0x162942 : 0x5d6b76) : isFoggy ? 0xbfc8cc : preset.skyHorizon,
       this.sunDirVec,
       preset.sunColor,
       isRain ? 0.86 : isFoggy ? 0.68 : preset.cloudCover,
       this.settings.weather === 'monsoon' ? 0.92 : this.settings.weather === 'rain' ? 0.68 : isFoggy ? 0.42 : 0.05,
+      isNight ? 1.0 : this.settings.timeOfDay === 'sunset' ? 0.3 : this.settings.timeOfDay === 'sunrise' ? 0.25 : 0.0,
     );
 
     this.rainLines.visible = isRain;
@@ -855,7 +942,7 @@ export class GameEngine {
       const nearest = this.network.findNearestRoad(this.state.x, this.state.z, 2, preferElevated);
       const effW = nearest ? (this.network.getRoadClassification(nearest.roadIndex)?.effectiveWidth ?? nearest.road.w) : 0;
       const onRoad = Boolean(nearest && nearest.dist <= effW * 0.65);
-      const targetGroundY = onRoad && nearest ? nearest.y : 0.0;
+      const targetGroundY = onRoad && nearest ? nearest.y + this.network.getRoadSurfaceBias(nearest.roadIndex) : 0.0;
 
       const prevDist = this.state.distanceMeters;
       this.state = stepVehiclePhysics(this.state, this.currentVehicleSpec, input, dt, {
@@ -971,9 +1058,9 @@ export class GameEngine {
           arr[i] = rx;
           arr[i + 1] = ry;
           arr[i + 2] = rz;
-          arr[i + 3] = rx - 0.14;
-          arr[i + 4] = ry - (this.settings.weather === 'monsoon' ? 2.4 : 1.7);
-          arr[i + 5] = rz;
+          arr[i + 3] = rx - 0.42;
+          arr[i + 4] = ry - (this.settings.weather === 'monsoon' ? 2.5 : 1.85);
+          arr[i + 5] = rz - 0.14;
         }
       }
       this.rainLines.position.set(px, 0, pz);
@@ -985,25 +1072,34 @@ export class GameEngine {
     if (this.shakeTrauma > 0.001) this.shakePhase += dt * 28;
     this.updateCamera(dt, false);
 
-    // 7. Flowing Brahmaputra river ripples, drifting atmospheric sky dome & route beacon rotation
+    // 7. Flowing Brahmaputra river ripples, vegetation wind sway, night fill light, sky dome & route beacon
     if (this.world.riverWaterNormal) {
       this.world.riverWaterNormal.offset.x += dt * 0.022;
       this.world.riverWaterNormal.offset.y += dt * 0.005;
     }
+    const windSpeed = this.settings.weather === 'monsoon' ? 2.4 : this.settings.weather === 'rain' ? 1.65 : 1.0;
+    this.world.windUniform.value += dt * windSpeed;
+
+    const fwdX = -Math.sin(this.state.yaw);
+    const fwdZ = -Math.cos(this.state.yaw);
+    this.nightFillLight.position.set(this.state.x + fwdX * 6, this.state.y + 6.5, this.state.z + fwdZ * 6);
+
     const envPreset = TIME_PRESETS[this.settings.timeOfDay];
     const isRainNow = this.settings.weather === 'rain' || this.settings.weather === 'monsoon';
     const isFogNow = this.settings.weather === 'fog';
+    const isNightNow = this.settings.timeOfDay === 'night';
     this.sunDirVec.set(envPreset.sunPos[0], envPreset.sunPos[1], envPreset.sunPos[2]).normalize();
     this.sky.update(
       this.elapsedSec,
       this.state.x,
       this.state.z,
-      isRainNow ? 0x455360 : isFogNow ? 0x9aa8b2 : envPreset.skyZenith,
-      isRainNow ? 0x76838d : isFogNow ? 0xbfc8cc : envPreset.skyHorizon,
+      isRainNow ? (isNightNow ? 0x050a12 : 0x455360) : isFogNow ? 0x9aa8b2 : envPreset.skyZenith,
+      isRainNow ? (isNightNow ? 0x101c2a : 0x76838d) : isFogNow ? 0xbfc8cc : envPreset.skyHorizon,
       this.sunDirVec,
       envPreset.sunColor,
       isRainNow ? 0.86 : isFogNow ? 0.68 : envPreset.cloudCover,
       this.settings.weather === 'monsoon' ? 0.92 : this.settings.weather === 'rain' ? 0.68 : isFogNow ? 0.42 : 0.05,
+      isNightNow ? 1.0 : this.settings.timeOfDay === 'sunset' ? 0.3 : this.settings.timeOfDay === 'sunrise' ? 0.25 : 0.0,
     );
     if (this.world.routeBeacon.visible) {
       this.world.routeBeacon.rotation.y += dt * 1.1;
@@ -1229,11 +1325,25 @@ export class GameEngine {
     });
   }
 
+  public setOrbitAngles(yawRad: number, pitchRad: number): void {
+    this.orbitYaw = yawRad;
+    this.orbitPitch = Math.max(0.08, Math.min(1.05, pitchRad));
+    this.updateCamera(1, true);
+  }
+
   public teleportTo(x: number, z: number, yaw: number, y?: number): void {
-    const groundY = y !== undefined ? y : this.network.getRoadElevationAt(x, z);
+    let groundY = y;
+    if (groundY === undefined) {
+      const m = this.network.findNearestRoad(x, z, 1);
+      const effW = m ? (this.network.getRoadClassification(m.roadIndex)?.effectiveWidth ?? m.road.w) : 0;
+      groundY = m && m.dist <= effW * 0.65 ? m.y + this.network.getRoadSurfaceBias(m.roadIndex) : 0.0;
+    }
     this.state = createVehicleState(x, groundY, z, yaw);
+    this.vehicleRig.root.position.set(this.state.x, this.state.y, this.state.z);
+    this.vehicleRig.root.rotation.y = this.state.yaw;
     this.traffic.initAround(x, z, this.settings.trafficDensity);
-    this.updateCamera(0.016, true);
+    this.updateCamera(1, true);
+    this.renderer.render(this.scene, this.camera);
     this.emitHud();
   }
 
@@ -1256,9 +1366,10 @@ export class GameEngine {
       const mx = (ax + bx) * 0.5 + leftX * off;
       const mz = (az + bz) * 0.5 + leftZ * off;
       const prog = this.network.getRoadProgress(rIdx, segIdx, 0.5);
+      const roadBias = this.network.getRoadSurfaceBias(rIdx);
       const y = useBridgeElev
-        ? 0.06 + (road.ly >= 2 ? 6.6 : 5.4) * Math.pow(Math.sin(prog * Math.PI), 0.72)
-        : 0.06;
+        ? roadBias + (road.ly >= 2 ? 6.6 : 5.4) * Math.pow(Math.sin(prog * Math.PI), 0.72)
+        : roadBias;
       const yaw = Math.atan2(-dx, -dz);
       this.teleportTo(mx, mz, yaw, y);
       return true;
@@ -1281,7 +1392,7 @@ export class GameEngine {
         const leftZ = -m.dirX;
         const mx = (m.ax + m.bx) * 0.5 + leftX * (m.width * 0.5 + 2.1);
         const mz = (m.az + m.bz) * 0.5 + leftZ * (m.width * 0.5 + 2.1);
-        this.teleportTo(mx, mz, Math.atan2(-m.dirX, -m.dirZ), 0.06);
+        this.teleportTo(mx, mz, Math.atan2(-m.dirX, -m.dirZ), this.network.getRoadSurfaceBias(m.roadIndex));
         return true;
       }
     }

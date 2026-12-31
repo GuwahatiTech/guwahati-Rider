@@ -120,6 +120,25 @@ export class GuwahatiRoadNetwork {
     return cls ? getLegalLaneOffsets(cls) : [1.8];
   }
 
+  public getRoadSurfaceBias(roadIndex: number): number {
+    const road = this.roads[roadIndex];
+    const cls = this.roadClassifications[roadIndex];
+    if (!road || !cls) return 0.06;
+    if (
+      cls.layout === 'dual_oneway' ||
+      cls.layout === 'divided_4lane' ||
+      road.hw === 'primary' ||
+      road.hw === 'trunk' ||
+      road.hw === 'motorway'
+    ) {
+      return 0.14;
+    }
+    if (road.hw === 'secondary' || road.hw === 'tertiary' || road.hw.endsWith('_link')) {
+      return 0.10;
+    }
+    return 0.06;
+  }
+
   private cellKey(cx: number, cz: number): string {
     return `${cx},${cz}`;
   }
