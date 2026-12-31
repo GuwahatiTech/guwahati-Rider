@@ -84,6 +84,164 @@ export interface VehiclePaintOption {
   hex: string;
 }
 
+export type CarHeadlightStyle =
+  | 'swept'
+  | 'round'
+  | 'projector'
+  | 'split_drl'
+  | 'blade_led'
+  | 'stacked_quad'
+  | 'rectangular';
+
+export type CarGrilleStyle =
+  | 'slat_chrome'
+  | 'honeycomb'
+  | 'vertical_7'
+  | 'closed_ev'
+  | 'mesh_wide'
+  | 'rugged_bar'
+  | 'parametric_block';
+
+export type CarSilhouetteStyle =
+  | 'hatch'
+  | 'micro_suv'
+  | 'tallboy'
+  | 'van_mpv'
+  | 'mpv_3row'
+  | 'compact_sedan'
+  | 'mid_sedan'
+  | 'compact_suv'
+  | 'coupe_suv'
+  | 'mid_suv'
+  | 'full_suv'
+  | 'offroad_3d'
+  | 'offroad_5d'
+  | 'ladder_suv';
+
+export type BikeHeadlightStyle =
+  | 'round_chrome'
+  | 'round_led'
+  | 'vintage_nacelle'
+  | 'bikini_rect'
+  | 'sharp_streetfighter'
+  | 'split_led'
+  | 'projector_cowl'
+  | 'adv_rally_tower'
+  | 'faired_twin';
+
+export type BikeForkStyle = 'telescopic_chrome' | 'telescopic_gaitered' | 'usd_gold' | 'usd_black';
+export type BikeFairingStyle = 'none' | 'bikini_visor' | 'flyscreen' | 'semi_fairing' | 'full_fairing' | 'tall_adv_screen';
+export type BikeFrameStyle = 'diamond' | 'double_cradle' | 'perimeter_trellis';
+export type BikeExhaustStyle =
+  | 'matte_commuter'
+  | 'peashooter_chrome'
+  | 'upswept_sport'
+  | 'underbelly_stubby'
+  | 'high_scrambler'
+  | 'dual_chrome_twin'
+  | 'side_canister';
+export type BikeSeatStyle = 'single_bench' | 'split_stepped' | 'cafe_humped' | 'cruiser_low' | 'adv_tall';
+export type BikePostureStyle = 'upright' | 'wide_cruiser' | 'sport_aggressive' | 'clip_on_low' | 'tall_adv';
+export type BikeEngineStyle = 'air_commuter' | 'air_retro_350' | 'liquid_modern' | 'parallel_twin_650';
+export type BikeWheelStyle = 'spoked' | 'alloy_5' | 'alloy_6' | 'alloy_multi';
+
+export type SpecialVariantType =
+  | 'none'
+  | 'water_tanker'
+  | 'fuel_tanker'
+  | 'garbage_truck'
+  | 'cement_mixer'
+  | 'construction_tipper'
+  | 'delivery_van'
+  | 'ambulance'
+  | 'police_suv'
+  | 'fire_engine'
+  | 'school_bus'
+  | 'cargo_auto'
+  | 'flatbed_mini'
+  | 'box_truck';
+
+export interface VisualProfile {
+  /** Deterministic unique visual signature seed per model. */
+  variantKey: string;
+  /** Optional secondary/accent trim hex (stripes, two-tone roof, skid plate, decals). */
+  accentHex?: string;
+  /** Optional roof color hex for dual-tone vehicles. */
+  roofHex?: string;
+  /** Rim color override. */
+  rimColor?: number;
+  /** Brake caliper accent color. */
+  caliperColor?: number;
+  /** Car-specific styling overrides. */
+  car?: {
+    silhouette: CarSilhouetteStyle;
+    headlight: CarHeadlightStyle;
+    grille: CarGrilleStyle;
+    connectedTailBar?: boolean;
+    connectedFrontDrl?: boolean;
+    roofRails?: boolean;
+    spoiler?: boolean;
+    spareWheelRear?: boolean;
+    sunroof?: boolean;
+    skidPlate?: boolean;
+    bodyCladding?: boolean;
+    sideSteps?: boolean;
+    bullbar?: boolean;
+    snorkel?: boolean;
+    fogLamps?: boolean;
+    spokeCount?: number;
+  };
+  /** Motorcycle / Scooter styling overrides. */
+  bike?: {
+    headlight: BikeHeadlightStyle;
+    fork: BikeForkStyle;
+    fairing: BikeFairingStyle;
+    frame: BikeFrameStyle;
+    exhaust: BikeExhaustStyle;
+    seat: BikeSeatStyle;
+    posture: BikePostureStyle;
+    engine: BikeEngineStyle;
+    wheel: BikeWheelStyle;
+    tankLen?: number;
+    tankW?: number;
+    tankH?: number;
+    isCruiserTank?: boolean;
+    crashGuard?: boolean;
+    sareeGuard?: boolean;
+    rearRack?: boolean;
+    panniers?: boolean;
+    bellyPan?: boolean;
+    handguards?: boolean;
+    barEndMirrors?: boolean;
+    tankKneePads?: boolean;
+    maxiApron?: boolean;
+    retroScooterBody?: boolean;
+    dualRearShock?: boolean;
+    twinRoundGauges?: boolean;
+    windscreenColor?: number;
+    riderJacketHex?: number;
+    riderHelmetHex?: number;
+    frontWheelRadius?: number;
+    rearWheelRadius?: number;
+  };
+  /** Three-wheeler / Bus / Truck / Special commercial overrides. */
+  commercial?: {
+    special?: SpecialVariantType;
+    canopyHex?: number;
+    cargoHex?: number;
+    liveryStripeHex?: number;
+    destText?: string;
+    destColor?: string;
+    dualRearAxle?: boolean;
+    openCargo?: boolean;
+    highSideBoards?: boolean;
+    roofCarrier?: boolean;
+    acPods?: number;
+    lightbarMode?: 'none' | 'ambulance' | 'police' | 'fire' | 'hazard_amber';
+    cabHeightBoost?: number;
+  };
+}
+
 export interface VehicleSpec {
   id: string;
   name: string;
@@ -91,6 +249,7 @@ export interface VehicleSpec {
   modelLabel: string;
   category: VehicleCategory;
   showroomCategory: ShowroomCategory;
+  subCategory?: string;
   bodyStyle:
     | 'hatchback'
     | 'tallboy'
@@ -116,6 +275,8 @@ export interface VehicleSpec {
   seats: number;
   unlockKm: number; // 0 = free starter vehicle
   inspiredBy?: string;
+  aiTrafficOnly?: boolean;
+  isEmergency?: boolean;
   topSpeedKmh: number;
   accelMs2: number;
   brakeMs2: number;
@@ -137,6 +298,7 @@ export interface VehicleSpec {
   defaultPaint: string;
   paints: VehiclePaintOption[];
   description: string;
+  visualProfile?: VisualProfile;
 }
 
 export interface GameSettings {

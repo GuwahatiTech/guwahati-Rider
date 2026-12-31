@@ -1,16 +1,27 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { VehicleSpec } from '../game/types';
 import { createPbrTextures, type PbrTextureSet } from '../world/pbrTextures';
 import { buildPlayableVehicleRig, disposeVehicleRig, type VehicleRig } from '../world/vehicleModels';
 
+export type PreviewAngle = 'orbit' | 'front' | 'side' | 'rear';
+
 interface VehiclePreviewProps {
   spec: VehicleSpec;
   paintHex: string;
 }
 
+const ANGLE_BUTTONS: { id: PreviewAngle; label: string }[] = [
+  { id: 'orbit', label: '360°' },
+  { id: 'front', label: 'Front' },
+  { id: 'side', label: 'Side' },
+  { id: 'rear', label: 'Rear' },
+];
+
 export const VehiclePreview: React.FC<VehiclePreviewProps> = ({ spec, paintHex }) => {
+  const [angle, setAngle] = useState<PreviewAngle>('orbit');
+  const angleRef = useRef<PreviewAngle>('orbit');
   const mountRef = useRef<HTMLDivElement | null>(null);
   const rigGroupRef = useRef<THREE.Group | null>(null);
   const activeRigRef = useRef<VehicleRig | null>(null);
@@ -19,6 +30,23 @@ export const VehiclePreview: React.FC<VehiclePreviewProps> = ({ spec, paintHex }
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
   const pbrRef = useRef<PbrTextureSet | null>(null);
   const rotYRef = useRef<number>(-0.62);
+
+  useEffect(() => {
+    angleRef.current = angle;
+    const holder = rigGroupRef.current;
+    if (!holder) return;
+    // Remember: vehicle model faces -Z, so rotate holder around Y to align face with camera at +Z
+    if (angle === 'front') {
+      rotYRef.current = Math.PI;
+      holder.rotation.y = Math.PI;
+    } else if (angle === 'rear') {
+      rotYRef.current = 0;
+      holder.rotation.y = 0;
+    } else if (angle === 'side') {
+      rotYRef.current = Math.PI / 2;
+      holder.rotation.y = Math.PI / 2;
+    }
+  }, [angle]);
 
   useEffect(() => {
     const el = mountRef.current;
@@ -73,15 +101,15 @@ export const VehiclePreview: React.FC<VehiclePreviewProps> = ({ spec, paintHex }
     rim.position.set(-5, 3.5, -4);
     scene.add(rim);
 
-    // Showroom turntable platform (sized to hold up to a 10.6m intercity AC coach)
+    // Showroom turntable platform (sized to hold up to a 12m intercity coach)
     const pad = new THREE.Mesh(
-      new THREE.CylinderGeometry(6.0, 6.2, 0.14, 56),
+      new THREE.CylinderGeometry(6.5, 6.7, 0.14, 56),
       new THREE.MeshStandardMaterial({ color: 0x1e262d, roughness: 0.42, metalness: 0.35 }),
     );
     pad.position.y = -0.07;
     scene.add(pad);
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(5.72, 5.82, 64),
+      new THREE.RingGeometry(6.22, 6.32, 64),
       new THREE.MeshBasicMaterial({ color: 0xe8a33d, side: THREE.DoubleSide }),
     );
     ring.rotation.x = -Math.PI / 2;
@@ -101,7 +129,9 @@ export const VehiclePreview: React.FC<VehiclePreviewProps> = ({ spec, paintHex }
       const now = performance.now();
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      rotYRef.current += dt * 0.45;
+      if (angleRef.current === 'orbit') {
+        rotYRef.current += dt * 0.45;
+      }
       rigHolder.rotation.y = rotYRef.current;
       renderer.render(scene, camera);
       if (isSw) {
@@ -154,63 +184,54 @@ export const VehiclePreview: React.FC<VehiclePreviewProps> = ({ spec, paintHex }
     const rig = buildPlayableVehicleRig(spec, paintHex, pbrRef.current?.contactShadow ?? null, false, pbrRef.current);
     activeRigRef.current = rig;
     holder.add(rig.root);
+
+    // Dynamic dimension-aware camera framing for everything from 1.77m scooters to 11.4m coaches
+    const span = Math.max(spec.length, spec.width * 1.6, spec.height * 1.8);
     const dist =
-      spec.category === 'motorcycle'
-        ? 3.9
-        : spec.category === 'auto'
-          ? 4.6
-          : spec.bodyStyle === 'intercity_coach'
-            ? 12.6
-            : spec.category === 'bus'
-              ? 11.4
-              : spec.bodyStyle === 'heavy_truck'
-                ? 10.6
-                : spec.category === 'truck'
-                  ? 7.8
-                  : spec.bodyStyle === 'large_suv' || spec.bodyStyle === 'offroad_4x4'
-                    ? 6.3
-                    : 5.5;
+      angle === 'side'
+        ? Math.max(3.1, spec.length * 1.32)
+        : angle === 'front' || angle === 'rear'
+          ? Math.max(2.9, Math.max(spec.width * 2.1, spec.height * 2.05))
+          : Math.max(3.5, span * 1.18);
+    const lookY = spec.category === 'motorcycle' ? spec.height * 0.60 : spec.height * 0.48;
     const yCam =
-      spec.category === 'motorcycle'
-        ? 1.5
-        : spec.category === 'auto'
-          ? 1.95
-          : spec.bodyStyle === 'intercity_coach'
-            ? 3.85
-            : spec.category === 'bus'
-              ? 3.45
-              : spec.bodyStyle === 'heavy_truck'
-                ? 3.55
-                : spec.category === 'truck'
-                  ? 2.55
-                  : spec.bodyStyle === 'large_suv' || spec.bodyStyle === 'offroad_4x4'
-                    ? 2.35
-                    : 2.08;
-    const lookY =
-      spec.category === 'motorcycle'
-        ? 0.65
-        : spec.category === 'auto'
-          ? 0.85
-          : spec.bodyStyle === 'intercity_coach'
-            ? 1.65
-            : spec.category === 'bus'
-              ? 1.45
-              : spec.bodyStyle === 'heavy_truck'
-                ? 1.5
-                : spec.category === 'truck'
-                  ? 1.05
-                  : spec.bodyStyle === 'large_suv' || spec.bodyStyle === 'offroad_4x4'
-                    ? 0.94
-                    : 0.78;
+      angle === 'side'
+        ? lookY + 0.18
+        : angle === 'front' || angle === 'rear'
+          ? lookY + 0.25
+          : lookY + dist * 0.22;
+
     camera.position.set(0, yCam, dist);
     camera.lookAt(0, lookY, 0);
-  }, [spec, paintHex]);
+  }, [spec, paintHex, angle]);
 
   return (
-    <div
-      ref={mountRef}
-      className="w-full h-[260px] sm:h-[320px] rounded-md overflow-hidden border border-white/12 bg-[#13191e]"
-      aria-label={`3D preview of ${spec.name}`}
-    />
+    <div className="relative">
+      <div
+        ref={mountRef}
+        className="w-full h-[215px] sm:h-[248px] rounded-md overflow-hidden border border-white/12 bg-[#13191e]"
+        aria-label={`3D preview of ${spec.name}`}
+      />
+      <div
+        className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex items-center gap-1 p-1 rounded-md bg-black/70 border border-white/15"
+        role="group"
+        aria-label="Vehicle camera angles"
+      >
+        {ANGLE_BUTTONS.map((btn) => (
+          <button
+            key={btn.id}
+            type="button"
+            onClick={() => setAngle(btn.id)}
+            className={`px-2.5 py-1 text-[11px] font-medium rounded cursor-pointer transition-colors ${
+              angle === btn.id
+                ? 'bg-[#e8a33d] text-[#0e1215]'
+                : 'text-[#f3efe6]/80 hover:text-[#f3efe6] hover:bg-white/10'
+            }`}
+          >
+            {btn.label}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 };

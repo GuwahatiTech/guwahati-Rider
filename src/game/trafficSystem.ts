@@ -1,15 +1,16 @@
 import * as THREE from 'three';
 import type { GuwahatiRoadNetwork } from '../world/roadNetwork';
 import {
-  buildTrafficVehicleMesh,
+  buildTrafficMeshForSpec,
   disposeTrafficMesh,
   type TrafficVehicleKind,
 } from '../world/vehicleModels';
-import { classifyTrafficZone, pickTrafficVehicleKind } from './trafficDistribution';
+import { classifyTrafficZone, pickTrafficVehicleSpec } from './trafficDistribution';
 import type { TrafficDensity } from './types';
 
 export interface TrafficAgent {
   id: number;
+  modelId: string;
   kind: TrafficVehicleKind;
   mesh: THREE.Group;
   fromNode: number;
@@ -33,16 +34,6 @@ export interface TrafficAgent {
   dirX: number;
   dirZ: number;
 }
-
-const HATCH_COLORS = [0xd94832, 0xe8e5dd, 0x8b97a2, 0x286f78, 0x3b5875];
-const SEDAN_COLORS = [0xe8e6df, 0xb4bcc2, 0x26466d, 0x6c757d, 0x6d232b];
-const SUV_COLORS = [0x2b5548, 0x232b32, 0xebe8e0, 0x8c2d23, 0x75533a];
-const BIKE_COLORS = [0x9c2626, 0x22262a, 0x225180, 0x253b2c];
-const SCOOTER_COLORS = [0x356b7a, 0xe4e8ec, 0x414952, 0x8b2e37];
-const BUS_COLORS = [0x1f6f54, 0xa8222a, 0xebe6d8, 0x265c8a];
-const MINI_TRUCK_COLORS = [0xc98821, 0xe8e5dd, 0x2d6370];
-const TRUCK_COLORS = [0x2f5578, 0x43624a, 0x7a4a38, 0x8f2626];
-const ERICKSHAW_COLORS = [0x1d4f91, 0x7a2530, 0x24754b];
 
 export class TrafficSystem {
   public readonly group = new THREE.Group();
@@ -102,7 +93,8 @@ export class TrafficSystem {
     const spawnZ = az + (bz - az) * t;
     const lm = this.network.getNearestLandmark(spawnX, spawnZ);
     const zone = classifyTrafficZone(edge.road.hw, `${lm.landmark.area} ${lm.landmark.name}`);
-    const kind = pickTrafficVehicleKind(zone);
+    const recentIds = this.agents.slice(-10).map((a) => a.modelId);
+    const { spec, kind } = pickTrafficVehicleSpec(zone, recentIds);
 
     const isTwoWheel = kind === 'bike' || kind === 'scooter';
     const isSlowHeavy =
@@ -122,47 +114,54 @@ export class TrafficSystem {
       if (Math.hypot(this.agents[k].x - x, this.agents[k].z - z) < 10) return;
     }
 
-    const colorPool =
-      kind === 'hatchback' ? HATCH_COLORS
-        : kind === 'sedan' ? SEDAN_COLORS
-          : kind === 'suv' ? SUV_COLORS
-            : kind === 'bike' ? BIKE_COLORS
-              : kind === 'scooter' ? SCOOTER_COLORS
-                : kind === 'bus' ? BUS_COLORS
-                  : kind === 'mini_truck' ? MINI_TRUCK_COLORS
-                    : kind === 'truck' ? TRUCK_COLORS
-                      : kind === 'erickshaw' ? ERICKSHAW_COLORS
-                        : [0x17703c];
-    const colorHex = colorPool[Math.floor(Math.random() * colorPool.length)];
-    const mesh = buildTrafficVehicleMesh(kind, colorHex, this.shadowTex);
+    const paintHexStr =
+      spec.paints.length > 0
+        ? spec.paints[Math.floor(Math.random() * spec.paints.length)].hex
+        : spec.defaultPaint;
+    const colorHex = parseInt(paintHexStr.replace('#', ''), 16) || 0xebe8e0;
+    const mesh = buildTrafficMeshForSpec(spec, colorHex, this.shadowTex);
     this.group.add(mesh);
 
+    const maxMs = Math.max(4.5, (spec.topSpeedKmh / 3.6) * 0.48);
     const baseSpeed =
-      kind === 'bike' ? 9.8 + Math.random() * 4.5
-        : kind === 'scooter' ? 8.2 + Math.random() * 3.0
-          : kind === 'erickshaw' ? 5.0 + Math.random() * 2.0
-            : kind === 'auto' ? 6.8 + Math.random() * 2.8
-              : kind === 'bus' ? 7.2 + Math.random() * 2.6
-                : kind === 'truck' ? 6.6 + Math.random() * 2.4
-                  : kind === 'mini_truck' ? 7.6 + Math.random() * 2.6
-                    : kind === 'suv' ? 9.6 + Math.random() * 4.8
-                      : 9.0 + Math.random() * 4.8;
+      spec.isEmergency
+        ? 11.2 + Math.random() * 3.8
+        : kind === 'bike'
+          ? Math.min(maxMs, 9.6 + Math.random() * 4.2)
+          : kind === 'scooter'
+            ? Math.min(maxMs, 8.0 + Math.random() * 2.8)
+            : kind === 'erickshaw'
+              ? 4.8 + Math.random() * 1.8
+              : kind === 'auto'
+                ? 6.6 + Math.random() * 2.6
+                : kind === 'bus'
+                  ? 7.0 + Math.random() * 2.5
+                  : kind === 'truck'
+                    ? 6.4 + Math.random() * 2.2
+                    : kind === 'mini_truck'
+                      ? 7.4 + Math.random() * 2.4
+                      : kind === 'suv'
+                        ? 9.4 + Math.random() * 4.5
+                        : 8.8 + Math.random() * 4.5;
 
-    const radius =
-      kind === 'bus' ? 2.8
-        : kind === 'truck' ? 2.3
-          : kind === 'mini_truck' ? 1.85
-            : kind === 'suv' ? 1.9
-              : isTwoWheel ? 0.85
-                : kind === 'auto' || kind === 'erickshaw' ? 1.2
-                  : 1.75;
+    const radius = Math.max(0.85, Math.min(3.1, Math.max(spec.width * 0.55, spec.length * 0.28)));
     const yaw = Math.atan2(-edge.dirX, -edge.dirZ);
 
     mesh.position.set(x, y, z);
     mesh.rotation.y = yaw;
 
+    // Initial LOD state based on player distance
+    const initDist = Math.hypot(x - playerX, z - playerZ);
+    const near = mesh.getObjectByName('lod_near');
+    const far = mesh.getObjectByName('lod_far');
+    if (near && far) {
+      near.visible = initDist < 62;
+      far.visible = initDist >= 62;
+    }
+
     this.agents.push({
       id: this.nextId++,
+      modelId: spec.id,
       kind,
       mesh,
       fromNode,
@@ -362,6 +361,17 @@ export class TrafficSystem {
 
       a.mesh.position.set(a.x, a.y, a.z);
       a.mesh.rotation.y = a.yaw;
+
+      // 2-tier distance LOD switch (near sculpted model < 62m, lightweight silhouette >= 62m)
+      const near = a.mesh.getObjectByName('lod_near');
+      const far = a.mesh.getObjectByName('lod_far');
+      if (near && far) {
+        const useNear = distPlayer < 62;
+        if (near.visible !== useNear) {
+          near.visible = useNear;
+          far.visible = !useNear;
+        }
+      }
     }
 
     // Replenish traffic around player dynamically

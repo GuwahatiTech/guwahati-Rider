@@ -105,3 +105,88 @@ export function pickTrafficVehicleKind(zone: TrafficZoneKind, rng = Math.random)
   }
   return entries[0][0];
 }
+
+import { ALL_VEHICLES } from './vehicles';
+import type { VehicleSpec } from './types';
+
+function matchesTrafficKind(spec: VehicleSpec, kind: TrafficVehicleKind): boolean {
+  if (spec.aiTrafficOnly) return false;
+  switch (kind) {
+    case 'auto':
+      return spec.category === 'auto' && spec.bodyStyle === 'auto_rickshaw';
+    case 'erickshaw':
+      return spec.category === 'auto' && spec.bodyStyle === 'e_rickshaw';
+    case 'scooter':
+      return spec.bodyStyle === 'scooter' || spec.bodyStyle === 'e_scooter';
+    case 'bike':
+      return spec.category === 'motorcycle' && spec.bodyStyle !== 'scooter' && spec.bodyStyle !== 'e_scooter';
+    case 'hatchback':
+      return spec.category === 'car' && (spec.bodyStyle === 'hatchback' || spec.bodyStyle === 'tallboy' || spec.bodyStyle === 'ev_hatch');
+    case 'sedan':
+      return spec.category === 'car' && spec.bodyStyle === 'sedan';
+    case 'suv':
+      return spec.category === 'car' && (spec.bodyStyle === 'suv' || spec.bodyStyle === 'large_suv' || spec.bodyStyle === 'offroad_4x4');
+    case 'bus':
+      return spec.category === 'bus';
+    case 'mini_truck':
+      return spec.category === 'truck' && (spec.bodyStyle === 'mini_truck' || spec.bodyStyle === 'pickup_truck');
+    case 'truck':
+      return spec.category === 'truck' && spec.bodyStyle === 'heavy_truck';
+  }
+}
+
+const SPECIAL_IDS_BY_ZONE: Record<TrafficZoneKind, string[]> = {
+  market: ['ai-delivery-van', 'ai-garbage-truck', 'ai-water-tanker', 'ai-ambulance', 'ai-police-vehicle'],
+  commercial: ['ai-delivery-van', 'ai-ambulance', 'ai-police-vehicle', 'ai-garbage-truck', 'ai-water-tanker', 'ai-fire-engine'],
+  bus_route: ['ai-delivery-van', 'ai-ambulance', 'ai-police-vehicle', 'ai-water-tanker', 'ai-fire-engine', 'ai-cement-mixer'],
+  highway: ['ai-fuel-tanker', 'ai-water-tanker', 'ai-cement-mixer', 'ai-construction-tipper', 'ai-delivery-van', 'ai-ambulance', 'ai-police-vehicle', 'ai-fire-engine'],
+  residential: ['ai-delivery-van', 'ai-garbage-truck', 'ai-water-tanker', 'ai-ambulance', 'ai-police-vehicle'],
+};
+
+const SPECIAL_CHANCE_BY_ZONE: Record<TrafficZoneKind, number> = {
+  market: 0.08,
+  commercial: 0.10,
+  bus_route: 0.09,
+  highway: 0.16,
+  residential: 0.07,
+};
+
+/**
+ * Picks a specific VehicleSpec from the full 109-vehicle fleet weighted by Guwahati
+ * traffic zone, including occasional commercial/emergency AI variants, while avoiding
+ * repeating any recently spawned adjacent model IDs.
+ */
+export function pickTrafficVehicleSpec(
+  zone: TrafficZoneKind,
+  recentModelIds: readonly string[] = [],
+  rng = Math.random,
+): { spec: VehicleSpec; kind: TrafficVehicleKind } {
+  const recentSet = new Set(recentModelIds.slice(-8));
+
+  // Occasional special commercial / emergency vehicle spawn (tanker, mixer, tipper, garbage, van, ambulance, police, fire)
+  if (rng() < SPECIAL_CHANCE_BY_ZONE[zone]) {
+    const allowedIds = SPECIAL_IDS_BY_ZONE[zone];
+    const pool = ALL_VEHICLES.filter((v) => v.aiTrafficOnly && allowedIds.includes(v.id));
+    if (pool.length > 0) {
+      const fresh = pool.filter((v) => !recentSet.has(v.id));
+      const pickList = fresh.length > 0 ? fresh : pool;
+      const spec = pickList[Math.floor(rng() * pickList.length)];
+      const kind: TrafficVehicleKind =
+        spec.bodyStyle === 'heavy_truck' ? 'truck' : spec.bodyStyle === 'pickup_truck' ? 'suv' : 'mini_truck';
+      return { spec, kind };
+    }
+  }
+
+  const kind = pickTrafficVehicleKind(zone, rng);
+  let pool = ALL_VEHICLES.filter((v) => matchesTrafficKind(v, kind));
+  if (pool.length === 0) {
+    pool = ALL_VEHICLES.filter((v) => !v.aiTrafficOnly);
+  }
+
+  // Prefer models not recently spawned nearby to prevent duplicate clones clustering
+  const fresh = pool.filter((v) => !recentSet.has(v.id));
+  const pickList = fresh.length > 0 ? fresh : pool;
+  const spec = pickList[Math.floor(rng() * pickList.length)];
+  return { spec, kind };
+}
+

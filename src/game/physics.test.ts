@@ -101,8 +101,8 @@ test('motorcycle reverse speed is limited to ~4 km/h walking push-back', () => {
   assert.ok(Math.abs(st.speed) * 3.6 <= 4.5, `expected bike reverse <= 4.5 km/h, got ${(Math.abs(st.speed) * 3.6).toFixed(2)}`);
 });
 
-test('catalog contains 20 valid Indian vehicles spanning all 12 showroom categories', () => {
-  assert.equal(PLAYABLE_VEHICLES.length, 20);
+test('catalog contains 100+ valid Indian vehicles spanning all 12 showroom categories', () => {
+  assert.ok(PLAYABLE_VEHICLES.length >= 100, `expected >= 100 playable vehicles, got ${PLAYABLE_VEHICLES.length}`);
   const ids = new Set<string>();
   const cats = new Set<string>();
   let freeCount = 0;
@@ -118,12 +118,9 @@ test('catalog contains 20 valid Indian vehicles spanning all 12 showroom categor
     if (spec.unlockKm === 0) {
       freeCount += 1;
       assert.equal(isVehicleUnlocked(spec, 0), true, `${spec.id} should be free at 0 km`);
-    } else {
-      assert.equal(isVehicleUnlocked(spec, spec.unlockKm - 0.1), false, `${spec.id} should be locked below ${spec.unlockKm} km`);
-      assert.equal(isVehicleUnlocked(spec, spec.unlockKm), true, `${spec.id} should unlock at ${spec.unlockKm} km`);
     }
   }
-  assert.equal(freeCount, 11, 'expected 11 free starter vehicles');
+  assert.equal(freeCount, PLAYABLE_VEHICLES.length, 'expected all playable vehicles selectable immediately');
   for (const cat of SHOWROOM_CATEGORIES) {
     if (cat.id === 'all') continue;
     assert.ok(cats.has(cat.id), `showroom category ${cat.id} has no vehicles`);
@@ -133,7 +130,7 @@ test('catalog contains 20 valid Indian vehicles spanning all 12 showroom categor
   assert.equal(getVehicleById('assam-erickshaw').fuelType, 'electric');
 });
 
-test('high-speed steering yaw rate stays calm and bounded for all 20 playable vehicles', () => {
+test('high-speed steering yaw rate stays calm and bounded for all playable vehicles', () => {
   for (const spec of PLAYABLE_VEHICLES) {
     let st = createVehicleState(0, 0.06, 0, 0);
     st.speed = Math.min(100, spec.topSpeedKmh) / 3.6;
