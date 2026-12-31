@@ -1,4 +1,4 @@
-import type { VehicleCategory, WeatherMode } from './types';
+import type { FuelType, VehicleCategory, WeatherMode } from './types';
 
 export class AudioEngine {
   private ctx: AudioContext | null = null;
@@ -90,6 +90,7 @@ export class AudioEngine {
     rpmRatio: number,
     speedKmh: number,
     weather: WeatherMode,
+    fuelType: FuelType = 'petrol',
   ): void {
     if (!this.ctx || !this.engineGain || !this.engineOsc1 || !this.engineOsc2 || !this.engineFilter) return;
     const now = this.ctx.currentTime;
@@ -98,12 +99,57 @@ export class AudioEngine {
       if (this.rainGain) this.rainGain.gain.setTargetAtTime(0, now, 0.12);
       return;
     }
-    const baseFreq = category === 'motorcycle' ? 88 + rpmRatio * 195 : 52 + rpmRatio * 112;
-    const vol = Math.min(0.24, 0.065 + rpmRatio * 0.12 + Math.min(0.05, speedKmh * 0.0005));
-    this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.05);
-    this.engineOsc2.frequency.setTargetAtTime(baseFreq * (category === 'motorcycle' ? 1.5 : 2.02), now, 0.05);
-    this.engineFilter.frequency.setTargetAtTime(category === 'motorcycle' ? 760 + rpmRatio * 900 : 320 + rpmRatio * 560, now, 0.06);
-    this.engineGain.gain.setTargetAtTime(vol, now, 0.06);
+
+    if (fuelType === 'electric') {
+      // Quiet futuristic EV inverter hum scaling smoothly with speed
+      const evFreq = 180 + speedKmh * 5.2;
+      const evVol = speedKmh < 1 ? 0.0 : Math.min(0.11, 0.02 + speedKmh * 0.0009);
+      this.engineOsc1.type = 'sine';
+      this.engineOsc2.type = 'triangle';
+      this.engineOsc1.frequency.setTargetAtTime(evFreq, now, 0.06);
+      this.engineOsc2.frequency.setTargetAtTime(evFreq * 2.0, now, 0.06);
+      this.engineFilter.frequency.setTargetAtTime(900 + speedKmh * 18, now, 0.08);
+      this.engineGain.gain.setTargetAtTime(evVol, now, 0.06);
+    } else {
+      this.engineOsc1.type = 'sawtooth';
+      this.engineOsc2.type = 'triangle';
+      const isDiesel = fuelType === 'diesel' || category === 'bus' || category === 'truck';
+      const isAuto = category === 'auto';
+      const baseFreq =
+        isAuto
+          ? 74 + rpmRatio * 140
+          : category === 'motorcycle'
+            ? 88 + rpmRatio * 195
+            : category === 'bus'
+              ? 34 + rpmRatio * 68
+              : category === 'truck'
+                ? 40 + rpmRatio * 78
+                : isDiesel
+                  ? 46 + rpmRatio * 92
+                  : 52 + rpmRatio * 112;
+      const vol = Math.min(
+        isDiesel ? 0.27 : 0.24,
+        (isDiesel ? 0.085 : isAuto ? 0.055 : 0.065) + rpmRatio * 0.12 + Math.min(0.05, speedKmh * 0.0005),
+      );
+      this.engineOsc1.frequency.setTargetAtTime(baseFreq, now, 0.05);
+      this.engineOsc2.frequency.setTargetAtTime(
+        baseFreq * (isAuto ? 1.25 : category === 'motorcycle' ? 1.5 : isDiesel ? 1.52 : 2.02),
+        now,
+        0.05,
+      );
+      this.engineFilter.frequency.setTargetAtTime(
+        isAuto
+          ? 640 + rpmRatio * 700
+          : category === 'motorcycle'
+            ? 760 + rpmRatio * 900
+            : isDiesel
+              ? 210 + rpmRatio * 340
+              : 320 + rpmRatio * 560,
+        now,
+        0.06,
+      );
+      this.engineGain.gain.setTargetAtTime(vol, now, 0.06);
+    }
 
     if (this.rainGain) {
       const rTarget = weather === 'monsoon' ? 0.18 : weather === 'rain' ? 0.09 : 0;
@@ -118,22 +164,31 @@ export class AudioEngine {
       const now = this.ctx.currentTime;
       this.hornGain = this.ctx.createGain();
       this.hornGain.gain.setValueAtTime(0.001, now);
-      this.hornGain.gain.linearRampToValueAtTime(0.2, now + 0.02);
+      this.hornGain.gain.linearRampToValueAtTime(category === 'bus' || category === 'truck' ? 0.26 : 0.2, now + 0.02);
       this.hornOscA = this.ctx.createOscillator();
       this.hornOscB = this.ctx.createOscillator();
       this.hornOscA.type = 'sawtooth';
       this.hornOscB.type = 'sawtooth';
-      // Authentic dual-tone Indian car horn vs sharp bike horn
+      // Authentic Indian horn tones: sharp bike/auto, dual-tone car, deep Assam air-horn for bus/truck
       if (category === 'motorcycle') {
         this.hornOscA.frequency.value = 460;
         this.hornOscB.frequency.value = 510;
+      } else if (category === 'auto') {
+        this.hornOscA.frequency.value = 520;
+        this.hornOscB.frequency.value = 560;
+      } else if (category === 'bus') {
+        this.hornOscA.frequency.value = 233;
+        this.hornOscB.frequency.value = 294;
+      } else if (category === 'truck') {
+        this.hornOscA.frequency.value = 262;
+        this.hornOscB.frequency.value = 330;
       } else {
         this.hornOscA.frequency.value = 392;
         this.hornOscB.frequency.value = 494;
       }
       const filter = this.ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = 1600;
+      filter.frequency.value = category === 'bus' || category === 'truck' ? 1100 : 1600;
       this.hornOscA.connect(filter);
       this.hornOscB.connect(filter);
       filter.connect(this.hornGain);

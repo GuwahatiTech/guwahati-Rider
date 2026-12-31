@@ -1,5 +1,13 @@
-import rawData from '../data/guwahatiPhase1.json';
+import rawData from '../data/guwahatiPhase2.json';
 import type { GuwahatiOsmDataset, Landmark, OsmRoad, RouteResult } from '../game/types';
+import {
+  classifyGuwahatiRoads,
+  getLegalLaneOffsets,
+  type DividedRoadAnalysis,
+  type MedianSegment,
+  type MedianSpatialIndex,
+  type RoadClassification,
+} from './dividedRoadSystem';
 
 export const OSM_DATA = rawData as unknown as GuwahatiOsmDataset;
 
@@ -7,10 +15,22 @@ export interface GraphEdge {
   to: number;
   dist: number;
   roadIndex: number;
+  segIndex: number;
   road: OsmRoad;
   dirX: number;
   dirZ: number;
   isReverse: boolean;
+  yA: number;
+  yB: number;
+}
+
+export interface SignalInfo {
+  x: number;
+  z: number;
+  node: number;
+  phaseOffset: number;
+  axisX: number;
+  axisZ: number;
 }
 
 export interface NearestRoadMatch {
@@ -63,19 +83,41 @@ export class GuwahatiRoadNetwork {
   public readonly roads: OsmRoad[] = OSM_DATA.roads;
   public readonly landmarks: Landmark[] = OSM_DATA.landmarks;
   public readonly adj: Map<number, GraphEdge[]> = new Map();
+  public readonly trafficAdj: Map<number, GraphEdge[]> = new Map();
   public readonly intersectionNodes: number[] = [];
   public readonly majorNodes: number[] = [];
   public readonly segments: RoadSegmentRef[] = [];
+  public readonly dividedAnalysis: DividedRoadAnalysis;
+  public readonly roadClassifications: RoadClassification[];
+  public readonly medians: MedianSegment[];
+  public readonly medianIndex: MedianSpatialIndex;
 
   private readonly cellSize = 160;
   private readonly spatialGrid: Map<string, number[]> = new Map();
   private readonly roadCumulativeLen: number[][] = [];
   private readonly roadTotalLen: number[] = [];
-  private readonly signalPositions: { x: number; z: number; node: number; phaseOffset: number }[] = [];
+  private readonly signalPositions: SignalInfo[] = [];
 
   constructor() {
     this.buildGraph();
+    this.dividedAnalysis = classifyGuwahatiRoads(this.nodes, this.roads, this.intersectionNodes);
+    this.roadClassifications = this.dividedAnalysis.classifications;
+    this.medians = this.dividedAnalysis.medians;
+    this.medianIndex = this.dividedAnalysis.medianIndex;
+    // Update segment half-widths to match real effective carriageway widths
+    for (let i = 0; i < this.segments.length; i++) {
+      this.segments[i].halfWidth = this.roadClassifications[this.segments[i].roadIndex].effectiveWidth * 0.5;
+    }
     this.buildSignals();
+  }
+
+  public getRoadClassification(roadIndex: number): RoadClassification {
+    return this.roadClassifications[roadIndex];
+  }
+
+  public getLaneOffsetsForRoad(roadIndex: number): number[] {
+    const cls = this.roadClassifications[roadIndex];
+    return cls ? getLegalLaneOffsets(cls) : [1.8];
   }
 
   private cellKey(cx: number, cz: number): string {
@@ -111,11 +153,26 @@ export class GuwahatiRoadNetwork {
         const dirX = (bx - ax) / dist;
         const dirZ = (bz - az) / dist;
 
+        const pA = cum[i] / Math.max(1, total);
+        const pB = cum[i + 1] / Math.max(1, total);
+        const yA = getRoadNodeElevation(a, road, pA);
+        const yB = getRoadNodeElevation(b, road, pB);
+
         if (!this.adj.has(a)) this.adj.set(a, []);
         if (!this.adj.has(b)) this.adj.set(b, []);
-        this.adj.get(a)!.push({ to: b, dist, roadIndex: rIdx, road, dirX, dirZ, isReverse: false });
-        // Allow bidirectional navigation in graph so player/GPS is never stranded on one-way link tags
-        this.adj.get(b)!.push({ to: a, dist, roadIndex: rIdx, road, dirX: -dirX, dirZ: -dirZ, isReverse: true });
+        const fwdEdge: GraphEdge = { to: b, dist, roadIndex: rIdx, segIndex: i, road, dirX, dirZ, isReverse: false, yA, yB };
+        const revEdge: GraphEdge = { to: a, dist, roadIndex: rIdx, segIndex: i, road, dirX: -dirX, dirZ: -dirZ, isReverse: true, yA: yB, yB: yA };
+        this.adj.get(a)!.push(fwdEdge);
+        // Keep reverse edges in adj (penalized in A*) so player is never stranded on clipped one-way stubs
+        this.adj.get(b)!.push(revEdge);
+
+        // Strict one-way graph for AI traffic (never drives wrong-way on ow=1 flyovers or divided carriageways)
+        if (!this.trafficAdj.has(a)) this.trafficAdj.set(a, []);
+        if (!this.trafficAdj.has(b)) this.trafficAdj.set(b, []);
+        this.trafficAdj.get(a)!.push(fwdEdge);
+        if (road.ow !== 1) {
+          this.trafficAdj.get(b)!.push(revEdge);
+        }
 
         degree.set(a, (degree.get(a) || 0) + 1);
         degree.set(b, (degree.get(b) || 0) + 1);
@@ -125,8 +182,6 @@ export class GuwahatiRoadNetwork {
           majorSet.add(b);
         }
 
-        const pA = cum[i] / Math.max(1, total);
-        const pB = cum[i + 1] / Math.max(1, total);
         const segRef: RoadSegmentRef = {
           roadIndex: rIdx,
           segIndex: i,
@@ -134,8 +189,8 @@ export class GuwahatiRoadNetwork {
           az,
           bx,
           bz,
-          yA: getRoadNodeElevation(a, road, pA),
-          yB: getRoadNodeElevation(b, road, pB),
+          yA,
+          yB,
           halfWidth: road.w * 0.5,
         };
         const sIdx = this.segments.length;
@@ -165,6 +220,21 @@ export class GuwahatiRoadNetwork {
     this.majorNodes.push(...majorSet);
   }
 
+  private computeSignalAxis(nodeId: number): { axisX: number; axisZ: number } {
+    const edges = this.adj.get(nodeId) || [];
+    if (!edges.length) return { axisX: 0, axisZ: -1 };
+    let best = edges[0];
+    let bestRank = -1;
+    for (const e of edges) {
+      const rank = e.road.hw === 'primary' || e.road.hw === 'trunk' ? 3 : e.road.hw === 'secondary' ? 2 : 1;
+      if (rank > bestRank) {
+        bestRank = rank;
+        best = e;
+      }
+    }
+    return { axisX: best.dirX, axisZ: best.dirZ };
+  }
+
   private buildSignals(): void {
     const usedNodes = new Set<number>();
     // Add real OSM traffic signal POIs first
@@ -176,7 +246,8 @@ export class GuwahatiRoadNetwork {
         if (!usedNodes.has(nid)) {
           usedNodes.add(nid);
           const [nx, nz] = this.nodes[nid];
-          this.signalPositions.push({ x: nx, z: nz, node: nid, phaseOffset: (nid * 7.3) % 24 });
+          const axis = this.computeSignalAxis(nid);
+          this.signalPositions.push({ x: nx, z: nz, node: nid, phaseOffset: (nid * 7.3) % 25, ...axis });
         }
       }
     }
@@ -191,24 +262,56 @@ export class GuwahatiRoadNetwork {
           break;
         }
       }
-      if (!tooClose && this.signalPositions.length < 28) {
+      if (!tooClose && this.signalPositions.length < 56) {
         usedNodes.add(nid);
-        this.signalPositions.push({ x: nx, z: nz, node: nid, phaseOffset: (nid * 5.1) % 24 });
+        const axis = this.computeSignalAxis(nid);
+        this.signalPositions.push({ x: nx, z: nz, node: nid, phaseOffset: (nid * 5.1) % 25, ...axis });
       }
     }
   }
 
-  public getSignals() {
+  public getSignals(): SignalInfo[] {
     return this.signalPositions;
   }
 
-  public getSignalStateAt(signalIndex: number, elapsedSec: number): 'green' | 'amber' | 'red' {
+  /**
+   * Two-phase signal cycle (25s total with 0.5s all-red clearance):
+   * Phase A (primary road axis): 0..9.5s green, 9.5..12s amber, 12..25s red
+   * Phase B (cross street axis): 0..12.5s red, 12.5..22s green, 22..24.5s amber, 24.5..25s red
+   */
+  public getSignalPhaseState(
+    signalIndex: number,
+    elapsedSec: number,
+    phase: 'A' | 'B',
+  ): 'green' | 'amber' | 'red' {
     const sig = this.signalPositions[signalIndex];
     if (!sig) return 'green';
-    const cycle = (elapsedSec + sig.phaseOffset) % 22;
-    if (cycle < 10) return 'green';
-    if (cycle < 12.5) return 'amber';
+    const cycle = ((elapsedSec + sig.phaseOffset) % 25 + 25) % 25;
+    if (phase === 'A') {
+      if (cycle < 9.5) return 'green';
+      if (cycle < 12.0) return 'amber';
+      return 'red';
+    }
+    if (cycle < 12.5) return 'red';
+    if (cycle < 22.0) return 'green';
+    if (cycle < 24.5) return 'amber';
     return 'red';
+  }
+
+  public getSignalStateForApproach(
+    signalIndex: number,
+    elapsedSec: number,
+    approachDirX: number,
+    approachDirZ: number,
+  ): 'green' | 'amber' | 'red' {
+    const sig = this.signalPositions[signalIndex];
+    if (!sig) return 'green';
+    const align = Math.abs(approachDirX * sig.axisX + approachDirZ * sig.axisZ);
+    return this.getSignalPhaseState(signalIndex, elapsedSec, align >= 0.65 ? 'A' : 'B');
+  }
+
+  public getSignalStateAt(signalIndex: number, elapsedSec: number): 'green' | 'amber' | 'red' {
+    return this.getSignalPhaseState(signalIndex, elapsedSec, 'A');
   }
 
   public getRoadProgress(roadIndex: number, segIndex: number, t: number): number {
@@ -227,11 +330,11 @@ export class GuwahatiRoadNetwork {
     };
   }
 
-  public findNearestRoad(x: number, z: number, maxCells = 2): NearestRoadMatch | null {
+  public findNearestRoad(x: number, z: number, maxCells = 2, preferElevated?: boolean): NearestRoadMatch | null {
     const cx0 = Math.floor(x / this.cellSize);
     const cz0 = Math.floor(z / this.cellSize);
     let best: NearestRoadMatch | null = null;
-    let bestDist = Infinity;
+    let bestScore = Infinity;
 
     const searchRadius = (r: number) => {
       for (let cx = cx0 - r; cx <= cx0 + r; cx++) {
@@ -248,14 +351,20 @@ export class GuwahatiRoadNetwork {
             const px = seg.ax + dx * t;
             const pz = seg.az + dz * t;
             const d = Math.hypot(x - px, z - pz);
-            if (d < bestDist) {
-              bestDist = d;
+            const y = seg.yA + (seg.yB - seg.yA) * t;
+            let score = d;
+            if (preferElevated !== undefined && d <= this.roads[seg.roadIndex].w * 0.7) {
+              const isSegElevated = y > 1.8;
+              if (preferElevated !== isSegElevated) score += 12;
+            }
+            if (score < bestScore) {
+              bestScore = score;
               const len = Math.sqrt(lenSq);
               const road = this.roads[seg.roadIndex];
               best = {
                 x: px,
                 z: pz,
-                y: seg.yA + (seg.yB - seg.yA) * t,
+                y,
                 dist: d,
                 road,
                 roadIndex: seg.roadIndex,
@@ -274,6 +383,7 @@ export class GuwahatiRoadNetwork {
 
     searchRadius(maxCells);
     if (!best) {
+      let bestDist = Infinity;
       // Fallback scan over all segments when far outside urban center
       for (let k = 0; k < this.segments.length; k++) {
         const seg = this.segments[k];
@@ -337,7 +447,9 @@ export class GuwahatiRoadNetwork {
     // Left-hand traffic lane offset (India drives on the left!)
     const laneLeftX = dirZ;
     const laneLeftZ = -dirX;
-    const laneOffset = chosen ? Math.min(2.2, chosen.road.w * 0.22) : 1.8;
+    const laneOffset = chosen
+      ? this.getLaneOffsetsForRoad(chosen.roadIndex)[0]
+      : 1.8;
     const yaw = Math.atan2(-dirX, -dirZ); // Three.js forward = -Z when yaw=0
     return {
       x: lx + laneLeftX * laneOffset,
@@ -412,7 +524,7 @@ export class GuwahatiRoadNetwork {
     const fScore = new Map<number, number>([
       [startNode, Math.hypot(this.nodes[startNode][0] - gx, this.nodes[startNode][1] - gz)],
     ]);
-    const prev = new Map<number, { from: number; road: OsmRoad }>();
+    const prev = new Map<number, { from: number; road: OsmRoad; yAtTo: number }>();
     const open: number[] = [startNode];
     const inOpen = new Set<number>([startNode]);
     const closed = new Set<number>();
@@ -434,25 +546,40 @@ export class GuwahatiRoadNetwork {
 
       if (cur === goal) {
         const pathNodes: number[] = [];
-        const roadNamesSet = new Set<string>();
+        const pathElevs: number[] = [];
+        const roadNamesRev: string[] = [];
         let k: number | undefined = cur;
         while (k !== undefined && k !== startNode) {
           pathNodes.push(k);
           const p = prev.get(k);
           if (!p) break;
-          if (p.road.name) roadNamesSet.add(p.road.name);
+          pathElevs.push(p.yAtTo);
+          if (p.road.name && p.road.name.trim()) roadNamesRev.push(p.road.name.trim());
           k = p.from;
         }
         pathNodes.push(startNode);
+        pathElevs.push(0.06);
         pathNodes.reverse();
+        pathElevs.reverse();
+        // Reverse collected road names to match start -> destination driving order
+        const roadNamesOrdered: string[] = [];
+        const seen = new Set<string>();
+        for (let i = roadNamesRev.length - 1; i >= 0; i--) {
+          const rn = roadNamesRev[i];
+          if (!seen.has(rn)) {
+            seen.add(rn);
+            roadNamesOrdered.push(rn);
+          }
+        }
         const points = pathNodes.map((nid) => this.nodes[nid]);
         return {
           nodes: pathNodes,
           points,
           distanceMeters: Math.round(gScore.get(goal) ?? 0),
-          roadNames: [...roadNamesSet],
+          roadNames: roadNamesOrdered,
           destinationName: goalLandmark.name,
           destinationId: goalLandmark.id,
+          segmentElevations: pathElevs,
         };
       }
 
@@ -461,8 +588,8 @@ export class GuwahatiRoadNetwork {
       for (let i = 0; i < edges.length; i++) {
         const e = edges[i];
         if (closed.has(e.to)) continue;
-        // Slight preference for arterial roads over narrow residential lanes
-        const weightFactor =
+        // Prefer arterial roads and strongly penalize wrong-way traversal on OSM one-way roads
+        const baseWeight =
           e.road.hw === 'primary' || e.road.hw === 'trunk'
             ? 0.92
             : e.road.hw === 'secondary'
@@ -470,9 +597,10 @@ export class GuwahatiRoadNetwork {
               : e.road.hw === 'tertiary'
                 ? 1.0
                 : 1.18;
-        const tentative = (gScore.get(cur) ?? Infinity) + e.dist * weightFactor;
+        const onewayPenalty = e.road.ow === 1 && e.isReverse ? 6.0 : 1.0;
+        const tentative = (gScore.get(cur) ?? Infinity) + e.dist * baseWeight * onewayPenalty;
         if (tentative < (gScore.get(e.to) ?? Infinity)) {
-          prev.set(e.to, { from: cur, road: e.road });
+          prev.set(e.to, { from: cur, road: e.road, yAtTo: e.yB });
           gScore.set(e.to, (gScore.get(cur) ?? 0) + e.dist);
           const h = Math.hypot(this.nodes[e.to][0] - gx, this.nodes[e.to][1] - gz);
           fScore.set(e.to, tentative + h);
@@ -487,18 +615,42 @@ export class GuwahatiRoadNetwork {
     return null;
   }
 
-  public getRoadElevationAt(x: number, z: number): number {
-    const m = this.findNearestRoad(x, z, 1);
-    if (m && m.dist <= m.road.w * 0.65) {
-      return m.y;
+  public computeRemainingRouteDistance(x: number, z: number, route: RouteResult): number {
+    const pts = route.points;
+    if (pts.length < 2) return 0;
+    let bestIdx = 0;
+    let bestD = Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const d = Math.hypot(pts[i][0] - x, pts[i][1] - z);
+      if (d < bestD) {
+        bestD = d;
+        bestIdx = i;
+      }
+    }
+    let rem = Math.hypot(pts[bestIdx][0] - x, pts[bestIdx][1] - z);
+    for (let i = bestIdx; i < pts.length - 1; i++) {
+      rem += Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
+    }
+    return Math.round(rem);
+  }
+
+  public getRoadElevationAt(x: number, z: number, preferElevated?: boolean): number {
+    const m = this.findNearestRoad(x, z, 1, preferElevated);
+    if (m) {
+      const effW = this.roadClassifications[m.roadIndex]?.effectiveWidth ?? m.road.w;
+      if (m.dist <= effW * 0.65) return m.y;
     }
     return 0.0;
   }
 
   public getTrafficDensityFactor(x: number, z: number): number {
     const { landmark, dist } = this.getNearestLandmark(x, z);
-    const busy = new Set(['ganeshguri', 'super-market', 'dispur', 'last-gate', 'six-mile', 'christian-basti']);
-    if (busy.has(landmark.id) && dist < 450) return 1.35;
+    const busy = new Set([
+      'ganeshguri', 'super-market', 'dispur', 'last-gate', 'six-mile', 'christian-basti',
+      'paltan-bazar', 'fancy-bazar', 'panbazar', 'bharalumukh', 'ulubari', 'bhangagarh',
+      'abc-point', 'chandmari', 'zoo-tiniali', 'guwahati-club',
+    ]);
+    if (busy.has(landmark.id) && dist < 480) return 1.35;
     if (landmark.id === 'beltola-chariali' && dist < 350) return 1.15;
     return 0.85;
   }

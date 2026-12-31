@@ -1,11 +1,25 @@
 export type GameMode = 'title' | 'playing' | 'paused';
-export type VehicleCategory = 'car' | 'motorcycle';
+export type VehicleCategory = 'car' | 'motorcycle' | 'auto' | 'bus' | 'truck';
+export type ShowroomCategory =
+  | 'hatchback'
+  | 'sedan'
+  | 'suv'
+  | 'electric'
+  | 'motorcycle'
+  | 'sports_bike'
+  | 'scooter'
+  | 'auto'
+  | 'bus'
+  | 'mini_truck'
+  | 'heavy_truck'
+  | 'commercial';
+export type FuelType = 'petrol' | 'diesel' | 'cng' | 'electric';
 export type CameraMode = 'chase' | 'cockpit' | 'orbit';
 export type TransmissionMode = 'auto' | 'manual';
 export type TimeOfDay = 'sunrise' | 'morning' | 'afternoon' | 'sunset' | 'night';
 export type WeatherMode = 'clear' | 'fog' | 'rain' | 'monsoon';
 export type TrafficDensity = 'low' | 'medium' | 'high';
-export type GraphicsQuality = 'auto' | 'performance' | 'high';
+export type GraphicsQuality = 'auto' | 'low' | 'medium' | 'high' | 'ultra';
 export type IndicatorState = 'off' | 'left' | 'right' | 'hazard';
 
 export interface VehiclePaintOption {
@@ -17,9 +31,35 @@ export interface VehiclePaintOption {
 export interface VehicleSpec {
   id: string;
   name: string;
+  manufacturer: string;
   modelLabel: string;
   category: VehicleCategory;
-  bodyStyle: 'hatchback' | 'suv' | 'commuter_bike' | 'sports_bike';
+  showroomCategory: ShowroomCategory;
+  bodyStyle:
+    | 'hatchback'
+    | 'tallboy'
+    | 'ev_hatch'
+    | 'suv'
+    | 'sedan'
+    | 'large_suv'
+    | 'offroad_4x4'
+    | 'commuter_bike'
+    | 'cruiser_bike'
+    | 'sports_bike'
+    | 'scooter'
+    | 'e_scooter'
+    | 'touring_bike'
+    | 'auto_rickshaw'
+    | 'e_rickshaw'
+    | 'city_bus'
+    | 'intercity_coach'
+    | 'mini_truck'
+    | 'pickup_truck'
+    | 'heavy_truck';
+  fuelType: FuelType;
+  seats: number;
+  unlockKm: number; // 0 = free starter vehicle
+  inspiredBy?: string;
   topSpeedKmh: number;
   accelMs2: number;
   brakeMs2: number;
@@ -35,7 +75,7 @@ export interface VehicleSpec {
   height: number;
   wheelRadius: number;
   gearRatios: number[]; // forward gears max speed fraction
-  maxFuelLiters: number;
+  maxFuelLiters: number; // or kWh equivalent for EVs
   fuelBurnPerKm: number;
   cockpitEyeOffset: [number, number, number];
   defaultPaint: string;
@@ -104,6 +144,7 @@ export interface GuwahatiOsmDataset {
   buildings: OsmBuilding[];
   pois: OsmPoi[];
   landmarks: Landmark[];
+  riverBank?: [number, number][];
 }
 
 export interface RouteResult {
@@ -113,6 +154,7 @@ export interface RouteResult {
   roadNames: string[];
   destinationName: string;
   destinationId: string;
+  segmentElevations?: number[];
 }
 
 export interface HudSnapshot {
@@ -142,4 +184,5 @@ export interface HudSnapshot {
   } | null;
   minimapTraffic: { x: number; z: number; kind: string }[];
   signalAlert: 'red' | 'amber' | 'green' | null;
+  wrongWay?: boolean;
 }

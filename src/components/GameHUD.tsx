@@ -108,6 +108,11 @@ export const GameHUD: React.FC<GameHUDProps> = ({
               Signal · Amber
             </div>
           )}
+          {hud.wrongWay && (
+            <div className="mt-1 text-[11px] font-semibold text-[#ff736a]">
+              Wrong way · Keep left
+            </div>
+          )}
         </div>
 
         {/* Top-Right Compact Utility Toolbar */}
@@ -216,20 +221,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <button
               type="button"
               aria-label="Steer left"
-              onPointerDown={() => onTouchChange({ steer: 1 })}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                onTouchChange({ steer: 1 });
+              }}
               onPointerUp={() => onTouchChange({ steer: 0 })}
-              onPointerLeave={() => onTouchChange({ steer: 0 })}
-              className="hud-panel w-12 h-12 rounded-md flex items-center justify-center text-[#f3efe6] active:bg-[#e8a33d] active:text-[#0e1215]"
+              onPointerCancel={() => onTouchChange({ steer: 0 })}
+              onLostPointerCapture={() => onTouchChange({ steer: 0 })}
+              className="hud-panel w-12 h-12 rounded-md flex items-center justify-center text-[#f3efe6] active:bg-[#e8a33d] active:text-[#0e1215] touch-none select-none"
             >
               <ChevronLeft className="w-6 h-6" />
             </button>
             <button
               type="button"
               aria-label="Steer right"
-              onPointerDown={() => onTouchChange({ steer: -1 })}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                onTouchChange({ steer: -1 });
+              }}
               onPointerUp={() => onTouchChange({ steer: 0 })}
-              onPointerLeave={() => onTouchChange({ steer: 0 })}
-              className="hud-panel w-12 h-12 rounded-md flex items-center justify-center text-[#f3efe6] active:bg-[#e8a33d] active:text-[#0e1215]"
+              onPointerCancel={() => onTouchChange({ steer: 0 })}
+              onLostPointerCapture={() => onTouchChange({ steer: 0 })}
+              className="hud-panel w-12 h-12 rounded-md flex items-center justify-center text-[#f3efe6] active:bg-[#e8a33d] active:text-[#0e1215] touch-none select-none"
             >
               <ChevronRight className="w-6 h-6" />
             </button>
@@ -238,20 +251,28 @@ export const GameHUD: React.FC<GameHUDProps> = ({
             <button
               type="button"
               aria-label="Brake or reverse"
-              onPointerDown={() => onTouchChange({ brake: 1 })}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                onTouchChange({ brake: 1 });
+              }}
               onPointerUp={() => onTouchChange({ brake: 0 })}
-              onPointerLeave={() => onTouchChange({ brake: 0 })}
-              className="hud-panel px-4 h-12 rounded-md text-xs font-semibold text-[#ff938b] active:bg-[#dc453c] active:text-white"
+              onPointerCancel={() => onTouchChange({ brake: 0 })}
+              onLostPointerCapture={() => onTouchChange({ brake: 0 })}
+              className="hud-panel px-4 h-12 rounded-md text-xs font-semibold text-[#ff938b] active:bg-[#dc453c] active:text-white touch-none select-none"
             >
               BRK
             </button>
             <button
               type="button"
               aria-label="Accelerate"
-              onPointerDown={() => onTouchChange({ throttle: 1 })}
+              onPointerDown={(e) => {
+                e.currentTarget.setPointerCapture?.(e.pointerId);
+                onTouchChange({ throttle: 1 });
+              }}
               onPointerUp={() => onTouchChange({ throttle: 0 })}
-              onPointerLeave={() => onTouchChange({ throttle: 0 })}
-              className="hud-panel px-5 h-12 rounded-md text-xs font-semibold text-[#e8a33d] active:bg-[#e8a33d] active:text-[#0e1215]"
+              onPointerCancel={() => onTouchChange({ throttle: 0 })}
+              onLostPointerCapture={() => onTouchChange({ throttle: 0 })}
+              className="hud-panel px-5 h-12 rounded-md text-xs font-semibold text-[#e8a33d] active:bg-[#e8a33d] active:text-[#0e1215] touch-none select-none"
             >
               GAS
             </button>

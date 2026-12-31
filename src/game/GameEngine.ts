@@ -13,6 +13,7 @@ import type {
   CameraMode,
   GameMode,
   GameSettings,
+  GraphicsQuality,
   HudSnapshot,
   IndicatorState,
   RouteResult,
@@ -22,9 +23,11 @@ import type {
 } from './types';
 import { getVehicleById } from './vehicles';
 import { buildGuwahatiEnvironment, type BuiltGuwahatiWorld } from '../world/environmentBuilder';
+import { resolveMedianCollision } from '../world/dividedRoadSystem';
 import { getRoadNetwork, type GuwahatiRoadNetwork } from '../world/roadNetwork';
-import { createProceduralTextures, type ProceduralTexturePack } from '../world/textures';
-import { buildPlayableVehicleRig, type VehicleRig } from '../world/vehicleModels';
+import { createPbrTextures, type PbrTextureSet } from '../world/pbrTextures';
+import { createSkyDome, type SkySystem } from '../world/skySystem';
+import { buildPlayableVehicleRig, disposeVehicleRig, type VehicleRig } from '../world/vehicleModels';
 
 export interface TouchInputState {
   throttle: number;
@@ -36,6 +39,9 @@ export interface TouchInputState {
 
 interface EnvPreset {
   bg: number;
+  skyZenith: number;
+  skyHorizon: number;
+  cloudCover: number;
   fog: number;
   fogDensity: number;
   sunColor: number;
@@ -52,75 +58,105 @@ interface EnvPreset {
 const TIME_PRESETS: Record<TimeOfDay, EnvPreset> = {
   sunrise: {
     bg: 0xe6b58f,
+    skyZenith: 0x456b96,
+    skyHorizon: 0xf0be91,
+    cloudCover: 0.42,
     fog: 0xdfb18e,
-    fogDensity: 0.00145,
+    fogDensity: 0.00125,
     sunColor: 0xffc78a,
-    sunIntensity: 1.75,
+    sunIntensity: 1.85,
     sunPos: [280, 120, 220],
     hemiSky: 0xd0d8ee,
     hemiGround: 0x625042,
-    hemiIntensity: 0.72,
+    hemiIntensity: 0.78,
     exposure: 1.08,
     streetGlow: 0.85,
     buildingGlow: 0.35,
   },
   morning: {
     bg: 0xbcd4e4,
+    skyZenith: 0x3b72a8,
+    skyHorizon: 0xcbe0ec,
+    cloudCover: 0.38,
     fog: 0xc2d5e0,
-    fogDensity: 0.0011,
+    fogDensity: 0.00095,
     sunColor: 0xfff0d4,
-    sunIntensity: 2.1,
+    sunIntensity: 2.25,
     sunPos: [220, 260, 180],
     hemiSky: 0xbfdcf5,
     hemiGround: 0x5f6b4e,
-    hemiIntensity: 0.82,
+    hemiIntensity: 0.88,
     exposure: 1.1,
     streetGlow: 0.12,
     buildingGlow: 0.04,
   },
   afternoon: {
     bg: 0x9ac4e2,
+    skyZenith: 0x2c68a4,
+    skyHorizon: 0xbad6eb,
+    cloudCover: 0.32,
     fog: 0xadcfe5,
-    fogDensity: 0.0009,
+    fogDensity: 0.0008,
     sunColor: 0xfff7e6,
-    sunIntensity: 2.35,
+    sunIntensity: 2.45,
     sunPos: [140, 340, 110],
     hemiSky: 0x9fd0ff,
     hemiGround: 0x66734e,
-    hemiIntensity: 0.85,
+    hemiIntensity: 0.9,
     exposure: 1.08,
     streetGlow: 0.0,
     buildingGlow: 0.0,
   },
   sunset: {
     bg: 0xd98f66,
+    skyZenith: 0x2d3f6b,
+    skyHorizon: 0xe8945e,
+    cloudCover: 0.48,
     fog: 0xcc8c6b,
-    fogDensity: 0.00135,
+    fogDensity: 0.0012,
     sunColor: 0xffaa64,
-    sunIntensity: 1.85,
+    sunIntensity: 1.95,
     sunPos: [-290, 95, -180],
     hemiSky: 0x9a8fb8,
     hemiGround: 0x4f3e32,
-    hemiIntensity: 0.65,
+    hemiIntensity: 0.72,
     exposure: 1.06,
-    streetGlow: 1.3,
-    buildingGlow: 0.65,
+    streetGlow: 1.4,
+    buildingGlow: 0.72,
   },
   night: {
     bg: 0x0e1622,
+    skyZenith: 0x050a14,
+    skyHorizon: 0x162436,
+    cloudCover: 0.25,
     fog: 0x111c2b,
-    fogDensity: 0.00175,
+    fogDensity: 0.00155,
     sunColor: 0x9bb8e8,
-    sunIntensity: 0.58,
+    sunIntensity: 0.65,
     sunPos: [-180, 240, -160],
     hemiSky: 0x2b3e5e,
     hemiGround: 0x1a1e1c,
-    hemiIntensity: 0.55,
-    exposure: 1.15,
-    streetGlow: 2.6,
-    buildingGlow: 1.35,
+    hemiIntensity: 0.62,
+    exposure: 1.18,
+    streetGlow: 2.8,
+    buildingGlow: 1.45,
   },
 };
+
+export type ResolvedGraphicsTier = 'low' | 'medium' | 'high' | 'ultra';
+
+export function resolveGraphicsTier(q: GraphicsQuality | string, isSoftwareGl: boolean): ResolvedGraphicsTier {
+  if (q === 'performance') return 'low';
+  if (q === 'low' || q === 'medium' || q === 'high' || q === 'ultra') return q;
+  if (isSoftwareGl) return 'low';
+  if (typeof window !== 'undefined') {
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const isMobile = window.innerWidth < 768 || (nav.deviceMemory !== undefined && nav.deviceMemory <= 4);
+    if (isMobile) return 'medium';
+    if ((nav.hardwareConcurrency || 4) >= 8) return 'ultra';
+  }
+  return 'high';
+}
 
 function detectSoftwareGl(): boolean {
   try {
@@ -155,12 +191,14 @@ export class GameEngine {
   private readonly camera: THREE.PerspectiveCamera;
   private readonly sunLight: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
-  private readonly textures: ProceduralTexturePack;
+  private readonly textures: PbrTextureSet;
+  private readonly sky: SkySystem;
   private readonly world: BuiltGuwahatiWorld;
   private readonly traffic: TrafficSystem;
   private readonly audio = new AudioEngine();
   private readonly rainLines: THREE.LineSegments;
   private readonly rainPositions: Float32Array;
+  private readonly sunDirVec = new THREE.Vector3();
   private vehicleRig: VehicleRig;
 
   private readonly onHudUpdate: (snap: HudSnapshot) => void;
@@ -228,10 +266,20 @@ export class GameEngine {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
-    const targetRatio = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, this.settings.graphicsQuality === 'performance' ? 1.25 : 2);
+    const tier = resolveGraphicsTier(this.settings.graphicsQuality, this.isSoftwareGl);
+    const dpr = window.devicePixelRatio || 1;
+    const targetRatio = this.isSoftwareGl
+      ? 1
+      : tier === 'low'
+        ? 1.0
+        : tier === 'medium'
+          ? Math.min(dpr, 1.25)
+          : tier === 'high'
+            ? Math.min(dpr, 1.6)
+            : Math.min(dpr, 2.0);
     this.renderer.setPixelRatio(targetRatio);
     this.renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
-    this.renderer.shadowMap.enabled = !this.isSoftwareGl && this.settings.graphicsQuality !== 'performance';
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && tier !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.domElement.setAttribute('data-testid', 'game-canvas');
     this.renderer.domElement.style.display = 'block';
@@ -256,7 +304,8 @@ export class GameEngine {
     this.sunLight = new THREE.DirectionalLight(0xfff0d4, 2.0);
     this.sunLight.position.set(220, 260, 180);
     this.sunLight.castShadow = this.renderer.shadowMap.enabled;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
+    const shadowSize = tier === 'ultra' || tier === 'high' ? 2048 : 1024;
+    this.sunLight.shadow.mapSize.set(shadowSize, shadowSize);
     this.sunLight.shadow.camera.near = 20;
     this.sunLight.shadow.camera.far = 420;
     const sd = 85;
@@ -269,8 +318,12 @@ export class GameEngine {
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    // Build procedural textures & real OpenStreetMap Guwahati 3D world
-    this.textures = createProceduralTextures(this.renderer.capabilities.getMaxAnisotropy());
+    // Atmospheric procedural sky dome with Rayleigh/Mie scattering & drifting clouds
+    this.sky = createSkyDome();
+    this.scene.add(this.sky.mesh);
+
+    // Build high-resolution PBR procedural textures & real OpenStreetMap Guwahati 3D world
+    this.textures = createPbrTextures(this.renderer.capabilities.getMaxAnisotropy());
     this.world = buildGuwahatiEnvironment(this.network, this.textures);
     this.scene.add(this.world.root);
 
@@ -282,6 +335,7 @@ export class GameEngine {
       this.currentPaintHex,
       this.textures.contactShadow,
       !this.isSoftwareGl,
+      this.textures,
     );
     this.vehicleRig.root.position.set(this.state.x, this.state.y, this.state.z);
     this.vehicleRig.root.rotation.y = this.state.yaw;
@@ -309,7 +363,7 @@ export class GameEngine {
     }
     const rainGeo = new THREE.BufferGeometry();
     rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
-    const rainMat = new THREE.LineBasicMaterial({ color: 0xcfdde8, transparent: true, opacity: 0.45 });
+    const rainMat = new THREE.LineBasicMaterial({ color: 0xd9e6f2, transparent: true, opacity: 0.68 });
     this.rainLines = new THREE.LineSegments(rainGeo, rainMat);
     this.rainLines.frustumCulled = false;
     this.rainLines.visible = false;
@@ -376,6 +430,7 @@ export class GameEngine {
       this.keys.clear();
       this.audio.setHorn(false, this.currentVehicleSpec.category);
     }
+    this.syncCabinVisibility();
     this.emitHud();
   }
 
@@ -387,9 +442,24 @@ export class GameEngine {
     if (prevDensity !== next.trafficDensity) {
       this.traffic.initAround(this.state.x, this.state.z, next.trafficDensity);
     }
+    const tier = resolveGraphicsTier(next.graphicsQuality, this.isSoftwareGl);
     if (!this.isSoftwareGl) {
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, next.graphicsQuality === 'performance' ? 1.25 : 2));
+      const dpr = window.devicePixelRatio || 1;
+      const ratio =
+        tier === 'low' ? 1.0 : tier === 'medium' ? Math.min(dpr, 1.25) : tier === 'high' ? Math.min(dpr, 1.6) : Math.min(dpr, 2.0);
+      this.renderer.setPixelRatio(ratio);
+      const wantShadow = tier !== 'low';
+      this.renderer.shadowMap.enabled = wantShadow;
+      this.sunLight.castShadow = wantShadow;
+      const sz = tier === 'high' || tier === 'ultra' ? 2048 : 1024;
+      if (this.sunLight.shadow.mapSize.x !== sz) {
+        this.sunLight.shadow.mapSize.set(sz, sz);
+        this.sunLight.shadow.map?.dispose();
+        this.sunLight.shadow.map = null;
+      }
     }
+    this.camera.far = tier === 'ultra' ? 4800 : 4200;
+    this.camera.updateProjectionMatrix();
     this.emitHud();
   }
 
@@ -398,17 +468,26 @@ export class GameEngine {
     this.currentVehicleSpec = spec;
     this.currentPaintHex = paintHex || spec.defaultPaint;
     this.scene.remove(this.vehicleRig.root);
+    disposeVehicleRig(this.vehicleRig);
     this.vehicleRig = buildPlayableVehicleRig(
       spec,
       this.currentPaintHex,
       this.textures.contactShadow,
       !this.isSoftwareGl,
+      this.textures,
     );
+    this.syncCabinVisibility();
     this.scene.add(this.vehicleRig.root);
     this.vehicleRig.root.position.set(this.state.x, this.state.y, this.state.z);
     this.vehicleRig.root.rotation.y = this.state.yaw;
     this.syncVehicleLights();
     this.emitHud();
+  }
+
+  private syncCabinVisibility(): void {
+    const inCockpit = this.cameraMode === 'cockpit' && this.mode === 'playing';
+    this.vehicleRig.exteriorCabinGroup.visible = !inCockpit;
+    this.vehicleRig.interiorGroup.visible = inCockpit;
   }
 
   public setTouchInput(partial: Partial<TouchInputState>): void {
@@ -421,6 +500,7 @@ export class GameEngine {
       this.orbitYaw = 0;
       this.orbitPitch = 0.32;
     }
+    this.syncCabinVisibility();
     this.emitHud();
   }
 
@@ -506,16 +586,40 @@ export class GameEngine {
     const route = this.network.computeRoute(startNode, landmark);
     this.activeRoute = route;
     if (route && route.points.length >= 2) {
-      const arr = new Float32Array(route.points.length * 3);
-      for (let i = 0; i < route.points.length; i++) {
-        const [px, pz] = route.points[i];
-        arr[i * 3] = px;
-        arr[i * 3 + 1] = this.network.getRoadElevationAt(px, pz) + 0.55;
-        arr[i * 3 + 2] = pz;
+      const n = route.points.length;
+      const halfRibbon = 1.35;
+      const pos: number[] = [];
+      const idx: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const [cx, cz] = route.points[i];
+        const y = (route.segmentElevations?.[i] ?? this.network.getRoadElevationAt(cx, cz)) + 0.35;
+        let tx = 0;
+        let tz = -1;
+        if (i === 0) {
+          tx = route.points[1][0] - cx;
+          tz = route.points[1][1] - cz;
+        } else if (i === n - 1) {
+          tx = cx - route.points[i - 1][0];
+          tz = cz - route.points[i - 1][1];
+        } else {
+          tx = route.points[i + 1][0] - route.points[i - 1][0];
+          tz = route.points[i + 1][1] - route.points[i - 1][1];
+        }
+        const len = Math.hypot(tx, tz) || 1;
+        const rx = -tz / len;
+        const rz = tx / len;
+        pos.push(cx - rx * halfRibbon, y, cz - rz * halfRibbon);
+        pos.push(cx + rx * halfRibbon, y, cz + rz * halfRibbon);
+        if (i > 0) {
+          const v0 = (i - 1) * 2;
+          idx.push(v0, v0 + 1, v0 + 2, v0 + 1, v0 + 3, v0 + 2);
+        }
       }
       this.world.routeLineMesh.geometry.dispose();
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+      geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      geo.setIndex(idx);
+      geo.computeBoundingSphere();
       this.world.routeLineMesh.geometry = geo;
       this.world.routeLineMesh.visible = true;
       this.world.routeBeacon.position.set(landmark.x, 13, landmark.z);
@@ -560,11 +664,30 @@ export class GameEngine {
     this.world.streetLightBulbMat.emissiveIntensity = preset.streetGlow;
     this.world.commercialBuildingMat.emissiveIntensity = preset.buildingGlow;
 
-    // Wet asphalt shimmer in rain / monsoon
+    // Wet asphalt darkening & specular shimmer in rain / monsoon (multiplies with roughnessMap on primary roads)
+    const wetColor = this.settings.weather === 'monsoon' ? 0x6f7780 : this.settings.weather === 'rain' ? 0x9aa2aa : 0xffffff;
     for (const mat of this.world.roadMaterials) {
-      mat.roughness = this.settings.weather === 'monsoon' ? 0.28 : this.settings.weather === 'rain' ? 0.44 : 0.85;
-      mat.metalness = this.settings.weather === 'monsoon' ? 0.26 : this.settings.weather === 'rain' ? 0.14 : 0.03;
+      mat.color.setHex(wetColor);
+      mat.roughness = this.settings.weather === 'monsoon' ? 0.22 : this.settings.weather === 'rain' ? 0.42 : 0.96;
+      mat.metalness = this.settings.weather === 'monsoon' ? 0.36 : this.settings.weather === 'rain' ? 0.18 : 0.04;
     }
+
+    // Metallic clearcoat sky reflections adapt subtly by time of day
+    this.vehicleRig.paintMat.envMapIntensity =
+      this.settings.timeOfDay === 'night' ? 0.82 : isRain ? 0.98 : 1.28;
+
+    this.sunDirVec.set(preset.sunPos[0], preset.sunPos[1], preset.sunPos[2]).normalize();
+    this.sky.update(
+      this.elapsedSec,
+      this.state.x,
+      this.state.z,
+      isRain ? 0x455360 : isFoggy ? 0x9aa8b2 : preset.skyZenith,
+      isRain ? 0x76838d : isFoggy ? 0xbfc8cc : preset.skyHorizon,
+      this.sunDirVec,
+      preset.sunColor,
+      isRain ? 0.86 : isFoggy ? 0.68 : preset.cloudCover,
+      this.settings.weather === 'monsoon' ? 0.92 : this.settings.weather === 'rain' ? 0.68 : isFoggy ? 0.42 : 0.05,
+    );
 
     this.rainLines.visible = isRain;
     this.syncVehicleLights();
@@ -695,10 +818,10 @@ export class GameEngine {
   };
 
   private stepSimulation(dt: number): void {
-    // 1. Update live traffic signal bulbs
+    // 1. Update live two-phase traffic signal bulbs
     for (let i = 0; i < this.world.signalMeshes.length; i++) {
       const sm = this.world.signalMeshes[i];
-      const st = this.network.getSignalStateAt(sm.index, this.elapsedSec);
+      const st = this.network.getSignalPhaseState(sm.index, this.elapsedSec, sm.phase);
       sm.redMat.color.setHex(st === 'red' ? 0xff4238 : 0x3a1010);
       sm.amberMat.color.setHex(st === 'amber' ? 0xffb72e : 0x3d2a08);
       sm.greenMat.color.setHex(st === 'green' ? 0x2de080 : 0x0f3b22);
@@ -707,8 +830,10 @@ export class GameEngine {
     // 2. Player physics (only when playing)
     if (this.mode === 'playing') {
       const input = this.readInput();
-      const nearest = this.network.findNearestRoad(this.state.x, this.state.z, 2);
-      const onRoad = Boolean(nearest && nearest.dist <= nearest.road.w * 0.65);
+      const preferElevated = this.state.y > 1.8;
+      const nearest = this.network.findNearestRoad(this.state.x, this.state.z, 2, preferElevated);
+      const effW = nearest ? (this.network.getRoadClassification(nearest.roadIndex)?.effectiveWidth ?? nearest.road.w) : 0;
+      const onRoad = Boolean(nearest && nearest.dist <= effW * 0.65);
       const targetGroundY = onRoad && nearest ? nearest.y : 0.0;
 
       const prevDist = this.state.distanceMeters;
@@ -733,10 +858,18 @@ export class GameEngine {
         }
       }
 
+      // Physical central road divider collisions (never lets player drive across solid medians!)
+      const medianHit = resolveMedianCollision(this.state, vehR, this.network.medianIndex);
+      if (medianHit.hit && medianHit.scrapeSpeed > 1.4) {
+        this.shakeTrauma = Math.min(1, this.shakeTrauma + 0.35);
+        this.audio.playImpact(medianHit.scrapeSpeed / 22);
+      }
+
       // Traffic collisions
+      const checkRad = this.currentVehicleSpec.category === 'bus' ? 14 : this.currentVehicleSpec.category === 'truck' ? 12 : 10;
       for (let i = 0; i < this.traffic.agents.length; i++) {
         const a = this.traffic.agents[i];
-        if (Math.abs(a.x - this.state.x) > 10 || Math.abs(a.z - this.state.z) > 10) continue;
+        if (Math.abs(a.x - this.state.x) > checkRad || Math.abs(a.z - this.state.z) > checkRad) continue;
         if (resolveObstacleCollision(this.state, vehR, a.x, a.z, a.radius)) {
           a.curSpeed = 0;
           if (this.state.collidedSpeedDrop > 1.8) {
@@ -747,14 +880,21 @@ export class GameEngine {
       }
 
       this.audio.setHorn(input.horn, this.currentVehicleSpec.category);
-      this.audio.update(true, this.currentVehicleSpec.category, this.state.rpmRatio, Math.abs(this.state.speed) * 3.6, this.settings.weather);
+      this.audio.update(
+        true,
+        this.currentVehicleSpec.category,
+        this.state.rpmRatio,
+        Math.abs(this.state.speed) * 3.6,
+        this.settings.weather,
+        this.currentVehicleSpec.fuelType,
+      );
 
       // Move sun shadow frustum smoothly with player
       const preset = TIME_PRESETS[this.settings.timeOfDay];
       this.sunLight.position.set(this.state.x + preset.sunPos[0] * 0.35, preset.sunPos[1] * 0.5, this.state.z + preset.sunPos[2] * 0.35);
       this.sunLight.target.position.set(this.state.x, 0, this.state.z);
     } else {
-      this.audio.update(false, this.currentVehicleSpec.category, 0, 0, this.settings.weather);
+      this.audio.update(false, this.currentVehicleSpec.category, 0, 0, this.settings.weather, this.currentVehicleSpec.fuelType);
     }
 
     // 3. Apply player vehicle transform, wheel spin, steering & lights
@@ -764,6 +904,13 @@ export class GameEngine {
     this.vehicleRig.bodyGroup.rotation.z = this.state.roll;
     for (const w of this.vehicleRig.wheelMeshes) w.rotation.x = -this.state.wheelSpin;
     for (const p of this.vehicleRig.frontSteerPivots) p.rotation.y = this.state.steerAngle;
+    if (this.vehicleRig.steeringWheelPivot) {
+      if (this.currentVehicleSpec.category === 'motorcycle' || this.currentVehicleSpec.category === 'auto') {
+        this.vehicleRig.steeringWheelPivot.rotation.y = this.state.steerAngle * 0.9;
+      } else {
+        this.vehicleRig.steeringWheelPivot.rotation.z = this.state.steerAngle * 2.2;
+      }
+    }
     for (const bm of this.vehicleRig.brakeLightMats) {
       bm.emissiveIntensity = this.state.braking ? 2.4 : 0.2;
     }
@@ -816,7 +963,26 @@ export class GameEngine {
     this.shakeTrauma = Math.max(0, this.shakeTrauma - dt * 2.2);
     this.updateCamera(dt, false);
 
-    // 7. Route beacon gentle pulse rotation
+    // 7. Flowing Brahmaputra river ripples, drifting atmospheric sky dome & route beacon rotation
+    if (this.world.riverWaterNormal) {
+      this.world.riverWaterNormal.offset.x += dt * 0.022;
+      this.world.riverWaterNormal.offset.y += dt * 0.005;
+    }
+    const envPreset = TIME_PRESETS[this.settings.timeOfDay];
+    const isRainNow = this.settings.weather === 'rain' || this.settings.weather === 'monsoon';
+    const isFogNow = this.settings.weather === 'fog';
+    this.sunDirVec.set(envPreset.sunPos[0], envPreset.sunPos[1], envPreset.sunPos[2]).normalize();
+    this.sky.update(
+      this.elapsedSec,
+      this.state.x,
+      this.state.z,
+      isRainNow ? 0x455360 : isFogNow ? 0x9aa8b2 : envPreset.skyZenith,
+      isRainNow ? 0x76838d : isFogNow ? 0xbfc8cc : envPreset.skyHorizon,
+      this.sunDirVec,
+      envPreset.sunColor,
+      isRainNow ? 0.86 : isFogNow ? 0.68 : envPreset.cloudCover,
+      this.settings.weather === 'monsoon' ? 0.92 : this.settings.weather === 'rain' ? 0.68 : isFogNow ? 0.42 : 0.05,
+    );
     if (this.world.routeBeacon.visible) {
       this.world.routeBeacon.rotation.y += dt * 1.1;
     }
@@ -840,14 +1006,17 @@ export class GameEngine {
       const sway = Math.sin(this.elapsedSec * 0.22) * 1.4;
       const rightX = -fwdZ;
       const rightZ = fwdX;
+      const cat = this.currentVehicleSpec.category;
+      const titleBack = cat === 'bus' ? 17.5 : cat === 'truck' ? 12.8 : 10.5;
+      const titleH = cat === 'bus' ? 5.2 : cat === 'truck' ? 4.1 : 3.45;
       this.tmpVec.set(
-        this.state.x - fwdX * 10.5 - rightX * (1.8 + sway * 0.3),
-        this.state.y + 3.45 + Math.sin(this.elapsedSec * 0.3) * 0.25,
-        this.state.z - fwdZ * 10.5 - rightZ * (1.8 + sway * 0.3),
+        this.state.x - fwdX * titleBack - rightX * (1.8 + sway * 0.3),
+        this.state.y + titleH + Math.sin(this.elapsedSec * 0.3) * 0.25,
+        this.state.z - fwdZ * titleBack - rightZ * (1.8 + sway * 0.3),
       );
       this.tmpLook.set(
         this.state.x + fwdX * 22 - rightX * 3.8,
-        this.state.y + 1.5,
+        this.state.y + (cat === 'bus' ? 2.1 : 1.5),
         this.state.z + fwdZ * 22 - rightZ * 3.8,
       );
       this.camera.position.lerp(this.tmpVec, snap ? 1 : 1 - Math.exp(-3.0 * dt));
@@ -864,36 +1033,46 @@ export class GameEngine {
         this.state.y + oy,
         this.state.z - ox * sinY + oz * cosY,
       );
+      const lookDrop = this.currentVehicleSpec.category === 'bus' ? 1.15 : 0.8;
       this.tmpLook.set(
         this.camera.position.x + fwdX * 36,
-        this.camera.position.y - 0.8 + this.state.pitch * 4,
+        this.camera.position.y - lookDrop + this.state.pitch * 4,
         this.camera.position.z + fwdZ * 36,
       );
       this.camera.lookAt(this.tmpLook);
     } else if (this.cameraMode === 'orbit') {
       const ang = this.state.yaw + this.orbitYaw;
-      const dist = this.currentVehicleSpec.category === 'motorcycle' ? 6.2 : 9.0;
+      const cat = this.currentVehicleSpec.category;
+      const style = this.currentVehicleSpec.bodyStyle;
+      const isHeavyTruck = style === 'heavy_truck';
+      const dist = cat === 'motorcycle' ? 6.2 : cat === 'auto' ? 6.8 : cat === 'bus' ? 16.5 : isHeavyTruck ? 14.8 : cat === 'truck' ? 11.4 : 9.0;
+      const lookY = cat === 'bus' ? 2.0 : isHeavyTruck ? 1.9 : cat === 'truck' ? 1.5 : 1.3;
       this.tmpVec.set(
         this.state.x + Math.sin(ang) * Math.cos(this.orbitPitch) * dist,
-        this.state.y + 1.8 + Math.sin(this.orbitPitch) * dist,
+        this.state.y + (cat === 'bus' || isHeavyTruck ? 2.7 : 1.8) + Math.sin(this.orbitPitch) * dist,
         this.state.z + Math.cos(ang) * Math.cos(this.orbitPitch) * dist,
       );
       this.camPos.lerp(this.tmpVec, damp);
-      this.tmpLook.set(this.state.x, this.state.y + 1.3, this.state.z);
+      this.tmpLook.set(this.state.x, this.state.y + lookY, this.state.z);
       this.camTarget.lerp(this.tmpLook, damp);
       this.camera.position.copy(this.camPos);
       this.camera.lookAt(this.camTarget);
     } else {
       // Dynamic Third-Person Chase Camera with speed FOV widening
-      const backDist = this.currentVehicleSpec.category === 'motorcycle' ? 5.6 : 7.8;
-      const height = this.currentVehicleSpec.category === 'motorcycle' ? 2.5 : 3.2;
+      const cat = this.currentVehicleSpec.category;
+      const style = this.currentVehicleSpec.bodyStyle;
+      const isHeavyTruck = style === 'heavy_truck';
+      const isCoach = style === 'intercity_coach';
+      const backDist = cat === 'motorcycle' ? 5.6 : cat === 'auto' ? 6.2 : isCoach ? 15.8 : cat === 'bus' ? 14.5 : isHeavyTruck ? 13.8 : cat === 'truck' ? 9.8 : 7.8;
+      const height = cat === 'motorcycle' ? 2.5 : cat === 'auto' ? 2.85 : isCoach ? 5.6 : cat === 'bus' ? 5.1 : isHeavyTruck ? 5.3 : cat === 'truck' ? 3.9 : 3.2;
+      const lookY = isCoach ? 2.2 : cat === 'bus' ? 1.95 : isHeavyTruck ? 2.05 : cat === 'truck' ? 1.55 : 1.25;
       this.tmpVec.set(
         this.state.x - fwdX * backDist,
         this.state.y + height,
         this.state.z - fwdZ * backDist,
       );
       this.camPos.lerp(this.tmpVec, damp);
-      this.tmpLook.set(this.state.x + fwdX * 10, this.state.y + 1.25, this.state.z + fwdZ * 10);
+      this.tmpLook.set(this.state.x + fwdX * 10, this.state.y + lookY, this.state.z + fwdZ * 10);
       this.camTarget.lerp(this.tmpLook, damp);
 
       // Trauma shake on hard impact
@@ -914,24 +1093,25 @@ export class GameEngine {
   }
 
   private emitHud(): void {
-    const nearest = this.network.findNearestRoad(this.state.x, this.state.z, 2);
+    const nearest = this.network.findNearestRoad(this.state.x, this.state.z, 2, this.state.y > 1.8);
     const lmInfo = this.network.getNearestLandmark(this.state.x, this.state.z);
     const ll = this.network.worldToLatLon(this.state.x, this.state.z);
 
     let signalAlert: 'red' | 'amber' | 'green' | null = null;
     const signals = this.network.getSignals();
+    const fwdX = -Math.sin(this.state.yaw);
+    const fwdZ = -Math.cos(this.state.yaw);
     for (let i = 0; i < signals.length; i++) {
       const s = signals[i];
       if (Math.hypot(s.x - this.state.x, s.z - this.state.z) < 42) {
-        signalAlert = this.network.getSignalStateAt(i, this.elapsedSec);
+        signalAlert = this.network.getSignalStateForApproach(i, this.elapsedSec, fwdX, fwdZ);
         break;
       }
     }
 
     let activeRouteInfo: HudSnapshot['activeRoute'] = null;
     if (this.activeRoute) {
-      const dest = this.network.landmarks.find((l) => l.id === this.activeRoute!.destinationId);
-      const rem = dest ? Math.round(Math.hypot(dest.x - this.state.x, dest.z - this.state.z)) : 0;
+      const rem = this.network.computeRemainingRouteDistance(this.state.x, this.state.z, this.activeRoute);
       if (rem < 28) {
         this.activeRoute = null;
         this.world.routeLineMesh.visible = false;
@@ -943,6 +1123,15 @@ export class GameEngine {
         };
       }
     }
+
+    const wrongWay =
+      Boolean(
+        nearest &&
+        nearest.road.ow === 1 &&
+        nearest.dist <= (this.network.getRoadClassification(nearest.roadIndex)?.effectiveWidth ?? nearest.road.w) * 0.62 &&
+        Math.abs(this.state.speed) > 1.8 &&
+        fwdX * nearest.dirX + fwdZ * nearest.dirZ < -0.5,
+      );
 
     this.onHudUpdate({
       speedKmh: Math.round(Math.abs(this.state.speed) * 3.6),
@@ -968,7 +1157,127 @@ export class GameEngine {
       activeRoute: activeRouteInfo,
       minimapTraffic: this.traffic.agents.slice(0, 32).map((a) => ({ x: a.x, z: a.z, kind: a.kind })),
       signalAlert,
+      wrongWay,
     });
+  }
+
+  public teleportTo(x: number, z: number, yaw: number, y?: number): void {
+    const groundY = y !== undefined ? y : this.network.getRoadElevationAt(x, z);
+    this.state = createVehicleState(x, groundY, z, yaw);
+    this.traffic.initAround(x, z, this.settings.trafficDensity);
+    this.updateCamera(0.016, true);
+    this.emitHud();
+  }
+
+  public teleportToSpot(spot: string): boolean {
+    const s = spot.toLowerCase();
+    // Helper to place vehicle on a road segment midpoint in its legal LHT outer/inner lane
+    const jumpOnRoad = (rIdx: number, segRatio = 0.5, laneIdx = 0, useBridgeElev = false): boolean => {
+      const road = this.network.roads[rIdx];
+      if (!road || road.n.length < 2) return false;
+      const segIdx = Math.min(road.n.length - 2, Math.max(0, Math.floor((road.n.length - 1) * segRatio)));
+      const [ax, az] = this.network.nodes[road.n[segIdx]];
+      const [bx, bz] = this.network.nodes[road.n[segIdx + 1]];
+      const len = Math.hypot(bx - ax, bz - az) || 1;
+      const dx = (bx - ax) / len;
+      const dz = (bz - az) / len;
+      const leftX = dz;
+      const leftZ = -dx;
+      const lanes = this.network.getLaneOffsetsForRoad(rIdx);
+      const off = lanes[Math.min(lanes.length - 1, laneIdx)];
+      const mx = (ax + bx) * 0.5 + leftX * off;
+      const mz = (az + bz) * 0.5 + leftZ * off;
+      const prog = this.network.getRoadProgress(rIdx, segIdx, 0.5);
+      const y = useBridgeElev
+        ? 0.06 + (road.ly >= 2 ? 6.6 : 5.4) * Math.pow(Math.sin(prog * Math.PI), 0.72)
+        : 0.06;
+      const yaw = Math.atan2(-dx, -dz);
+      this.teleportTo(mx, mz, yaw, y);
+      return true;
+    };
+
+    if (s === 'gs-road') {
+      const idx = this.network.roads.findIndex(
+        (r, i) => /G\.S\. Road/i.test(r.name) && this.network.getRoadClassification(i).layout === 'dual_oneway' && r.n.length >= 10,
+      );
+      if (idx >= 0) return jumpOnRoad(idx, 0.45, 0, false);
+    }
+    if (s === 'gs-road-median') {
+      // Positioned right beside a landscaped G.S. Road central divider so kerbs, turf, reflectors & BOTH carriageways fill the frame
+      const m = this.network.medians.find((seg) => {
+        const r = this.network.roads[seg.roadIndex];
+        return r && /G\.S\. Road/i.test(r.name) && seg.style === 'landscaped' && seg.len >= 22;
+      });
+      if (m) {
+        const leftX = m.dirZ;
+        const leftZ = -m.dirX;
+        const mx = (m.ax + m.bx) * 0.5 + leftX * (m.width * 0.5 + 2.1);
+        const mz = (m.az + m.bz) * 0.5 + leftZ * (m.width * 0.5 + 2.1);
+        this.teleportTo(mx, mz, Math.atan2(-m.dirX, -m.dirZ), 0.06);
+        return true;
+      }
+    }
+    if (s === 'zoo-road') {
+      const idx = this.network.roads.findIndex(
+        (r, i) => /Radha Gobinda Baruah/i.test(r.name) && this.network.getRoadClassification(i).layout === 'dual_oneway' && r.n.length >= 8,
+      );
+      if (idx >= 0) return jumpOnRoad(idx, 0.45, 0, false);
+    }
+    if (s === 'flyover') {
+      const idx = this.network.roads.findIndex(
+        (r, i) =>
+          r.br === 1 &&
+          /Kalaguru|Sixmile|Basistha Chariali|Khanapara|Supermarket/i.test(r.name) &&
+          this.network.getRoadClassification(i).layout === 'dual_oneway' &&
+          r.n.length >= 4,
+      );
+      if (idx >= 0) return jumpOnRoad(idx, 0.42, 0, true);
+    }
+    if (s === 'junction') {
+      // Pick an open-sky signalized junction (no elevated bridge deck within 60m)
+      // and spawn on an actual incoming ground divided carriageway lane facing the junction.
+      const sigs = this.network.getSignals();
+      for (const sig of sigs) {
+        const hasOverheadBridge = this.network.segments.some(
+          (seg) =>
+            (seg.yA > 1.2 || seg.yB > 1.2) &&
+            Math.hypot((seg.ax + seg.bx) * 0.5 - sig.x, (seg.az + seg.bz) * 0.5 - sig.z) < 65,
+        );
+        if (hasOverheadBridge) continue;
+
+        const incomingSeg = this.network.segments.find((seg) => {
+          const road = this.network.roads[seg.roadIndex];
+          if (!road || road.br === 1 || road.ly > 0) return false;
+          const cls = this.network.getRoadClassification(seg.roadIndex);
+          if (cls.layout !== 'dual_oneway' && cls.layout !== 'divided_4lane') return false;
+          if (road.n[seg.segIndex + 1] !== sig.node) return false;
+          return Math.hypot(seg.bx - seg.ax, seg.bz - seg.az) >= 16;
+        });
+
+        if (incomingSeg) {
+          const dx = incomingSeg.bx - incomingSeg.ax;
+          const dz = incomingSeg.bz - incomingSeg.az;
+          const len = Math.hypot(dx, dz) || 1;
+          const dirX = dx / len;
+          const dirZ = dz / len;
+          const leftX = dirZ;
+          const leftZ = -dirX;
+          const lanes = this.network.getLaneOffsetsForRoad(incomingSeg.roadIndex);
+          const distBack = Math.min(len - 4, Math.max(18, len * 0.55));
+          const x = incomingSeg.bx - dirX * distBack + leftX * lanes[0];
+          const z = incomingSeg.bz - dirZ * distBack + leftZ * lanes[0];
+          this.teleportTo(x, z, Math.atan2(-dirX, -dirZ), 0.06);
+          return true;
+        }
+      }
+    }
+    const lm = this.network.landmarks.find((l) => l.id === s);
+    if (lm) {
+      const sp = this.network.getSpawnPoint(lm.id);
+      this.teleportTo(sp.x, sp.z, sp.yaw, sp.y);
+      return true;
+    }
+    return false;
   }
 
   public dispose(): void {
@@ -984,6 +1293,8 @@ export class GameEngine {
     window.removeEventListener('pointermove', this.handlePointerMoveBound);
     window.removeEventListener('pointerup', this.handlePointerUpBound);
     this.audio.dispose();
+    disposeVehicleRig(this.vehicleRig);
+    this.sky.dispose();
     this.world.dispose();
     this.textures.dispose();
     this.renderer.dispose();

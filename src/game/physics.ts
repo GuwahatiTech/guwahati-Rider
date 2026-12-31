@@ -76,8 +76,22 @@ export function stepVehiclePhysics(
 ): VehicleState {
   const clampedDt = Math.min(Math.max(dt, 0), 0.05);
   const topSpeedMs = spec.topSpeedKmh / 3.6;
-  const maxReverseMs = Math.min(11, topSpeedMs * 0.25);
-  const grip = getWeatherGripMultiplier(options.weather) * (options.onRoad ? 1 : 0.76);
+  const isBike = spec.category === 'motorcycle';
+  const isAuto = spec.category === 'auto';
+  const isBus = spec.category === 'bus';
+  const isTruck = spec.category === 'truck';
+  const isHeavy = isBus || isTruck;
+  // Motorcycles support ~4 km/h push-back; autos reverse gently (~10 km/h); buses (~18 km/h)
+  const maxReverseMs = isBike
+    ? 1.15
+    : isAuto
+      ? 2.9
+      : isBus
+        ? 5.0
+        : isTruck
+          ? 6.0
+          : Math.min(7.5, topSpeedMs * 0.22);
+  const grip = getWeatherGripMultiplier(options.weather) * (options.onRoad ? 1 : isHeavy ? 0.72 : 0.76);
 
   const prevSpeed = state.speed;
   let speed = state.speed;
@@ -112,7 +126,7 @@ export function stepVehiclePhysics(
   // Forward & braking/reverse acceleration
   if (input.handbrake) {
     braking = Math.abs(speed) > 0.2;
-    const decel = spec.brakeMs2 * 1.18 * grip;
+    const decel = spec.brakeMs2 * (isHeavy ? 1.08 : 1.18) * grip;
     if (Math.abs(speed) <= decel * clampedDt) speed = 0;
     else speed -= Math.sign(speed) * decel * clampedDt;
   } else if (effThrottle > 0.01) {
@@ -150,8 +164,9 @@ export function stepVehiclePhysics(
   }
 
   // Rolling resistance + aerodynamic drag
-  const rolling = options.onRoad ? 0.85 : 2.1;
-  const drag = 0.00055 * speed * Math.abs(speed) * (spec.category === 'motorcycle' ? 1.15 : 1.0);
+  const rolling = options.onRoad ? (isHeavy ? 0.98 : 0.85) : 2.1;
+  const dragCoeff = isBike ? 1.15 : isBus ? 1.65 : isTruck ? 1.35 : 1.0;
+  const drag = 0.00055 * speed * Math.abs(speed) * dragCoeff;
   if (effThrottle < 0.05 && effBrake < 0.05 && !input.handbrake) {
     const res = (rolling + Math.abs(drag)) * clampedDt;
     if (Math.abs(speed) <= res) speed = 0;
@@ -162,18 +177,27 @@ export function stepVehiclePhysics(
 
   speed = Math.max(-maxReverseMs, Math.min(topSpeedMs, speed));
 
-  // Steering (speed-sensitive bicycle kinematics)
-  const steerSpeedFactor = 1 / (1 + Math.abs(speed) * 0.042);
-  const targetSteer = input.steer * spec.maxSteerRad * (0.38 + 0.62 * steerSpeedFactor);
-  const steerRate = spec.category === 'motorcycle' ? 7.5 : 5.8;
+  // Steering (speed-attenuated bicycle kinematics for calm highway control)
+  const absSpeed = Math.abs(speed);
+  const steerSpeedFactor = isBike
+    ? 1 / (1 + Math.pow(absSpeed * 0.14, 1.45))
+    : isHeavy
+      ? 1 / (1 + Math.pow(absSpeed * 0.11, 1.3))
+      : 1 / (1 + Math.pow(absSpeed * 0.095, 1.32));
+  const minSteerFloor = isBike ? 0.065 : isBus ? 0.16 : isTruck ? 0.13 : 0.11;
+  const effectiveSteerRatio = minSteerFloor + (1 - minSteerFloor) * steerSpeedFactor;
+  const targetSteer = input.steer * spec.maxSteerRad * effectiveSteerRatio;
+  const steerRate = isBike ? 6.5 : isBus ? 3.2 : isTruck ? 4.2 : 5.4;
   const steerAngle = state.steerAngle + (targetSteer - state.steerAngle) * Math.min(1, clampedDt * steerRate);
 
   let yaw = state.yaw;
-  if (Math.abs(speed) > 0.05) {
-    const angularVel = (speed / spec.wheelBase) * Math.tan(steerAngle);
-    const handbrakeDrift = input.handbrake ? 1.38 : 1.0;
-    const handlingFactor = 0.82 + (spec.handling / 10) * 0.34;
-    yaw += angularVel * clampedDt * handbrakeDrift * handlingFactor;
+  if (absSpeed > 0.05) {
+    const rawAngularVel = (speed / spec.wheelBase) * Math.tan(steerAngle);
+    const handbrakeDrift = input.handbrake ? (isHeavy ? 1.08 : 1.32) : 1.0;
+    const handlingFactor = 0.85 + (spec.handling / 10) * 0.25;
+    const maxYawRate = isBike ? 2.15 : isBus ? 1.25 : isTruck ? 1.55 : 1.85;
+    const angularVel = Math.max(-maxYawRate, Math.min(maxYawRate, rawAngularVel * handbrakeDrift * handlingFactor));
+    yaw += angularVel * clampedDt;
   }
 
   // Forward direction in Three.js where yaw=0 faces -Z
@@ -189,15 +213,17 @@ export function stepVehiclePhysics(
 
   // Suspension pitch (squat on accel, dive on brake) and roll/lean
   const longAccel = clampedDt > 0 ? (speed - prevSpeed) / clampedDt : 0;
-  const targetPitch = Math.max(-0.075, Math.min(0.065, -longAccel * 0.0055));
-  const pitch = state.pitch + (targetPitch - state.pitch) * Math.min(1, clampedDt * 9);
+  const pitchScale = isBus ? 0.0082 : isTruck ? 0.0072 : 0.0055;
+  const targetPitch = Math.max(-0.08, Math.min(0.07, -longAccel * pitchScale));
+  const pitch = state.pitch + (targetPitch - state.pitch) * Math.min(1, clampedDt * (isHeavy ? 6.5 : 9));
 
   const lateralG = (speed * (steerAngle * 0.85)) / Math.max(1.2, spec.wheelBase);
-  const targetRoll =
-    spec.category === 'motorcycle'
-      ? Math.max(-0.46, Math.min(0.46, lateralG * 0.14)) // Motorcycles lean INTO the turn!
+  const targetRoll = isBike
+    ? Math.max(-0.46, Math.min(0.46, lateralG * 0.14)) // Motorcycles lean INTO the turn!
+    : isHeavy
+      ? Math.max(-0.14, Math.min(0.14, -lateralG * (isBus ? 0.052 : 0.042))) // Heavier suspension roll
       : Math.max(-0.11, Math.min(0.11, -lateralG * 0.025)); // Cars roll slightly outward
-  const roll = state.roll + (targetRoll - state.roll) * Math.min(1, clampedDt * 8.5);
+  const roll = state.roll + (targetRoll - state.roll) * Math.min(1, clampedDt * (isHeavy ? 6.2 : 8.5));
 
   // Engine RPM ratio for audio and tachometer
   let rpmRatio = 0.12;

@@ -5,7 +5,7 @@ import { MapModal } from './components/MapModal';
 import { PauseSettingsModal } from './components/PauseSettingsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { GameEngine } from './game/GameEngine';
-import type { GameMode, GameSettings, HudSnapshot, RouteResult } from './game/types';
+import type { GameMode, GameSettings, HudSnapshot, RouteResult, VehicleCategory } from './game/types';
 import { getVehicleById } from './game/vehicles';
 
 const STORAGE_KEY = 'guwahati_rider_save_v1';
@@ -39,10 +39,14 @@ function loadSave(): SaveState {
     }
     const parsed = JSON.parse(raw) as Partial<SaveState>;
     const spec = getVehicleById(parsed.vehicleId || 'kamrup-hatch');
+    const rawSettings = { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) };
+    if ((rawSettings.graphicsQuality as string) === 'performance') {
+      rawSettings.graphicsQuality = 'low';
+    }
     return {
       vehicleId: spec.id,
       paintHex: parsed.paintHex || spec.defaultPaint,
-      settings: { ...DEFAULT_SETTINGS, ...(parsed.settings || {}) },
+      settings: rawSettings,
       exploredKm: typeof parsed.exploredKm === 'number' ? parsed.exploredKm : 0,
     };
   } catch {
@@ -136,6 +140,14 @@ export default function App() {
       engineRef.current = engine;
 
       const params = new URLSearchParams(window.location.search);
+      const spawnSpot = params.get('spawn');
+      if (spawnSpot) {
+        engine.teleportToSpot(spawnSpot);
+      }
+      const camParam = params.get('cam');
+      if (camParam === 'chase' || camParam === 'cockpit' || camParam === 'orbit') {
+        engine.cameraMode = camParam;
+      }
       if (params.get('autostart') === '1') {
         engine.setMode('playing', false);
         setMode('playing');
@@ -219,8 +231,17 @@ export default function App() {
     startPlaying();
   };
 
-  const handleQuickCategory = (cat: 'car' | 'motorcycle') => {
-    const id = cat === 'car' ? 'kamrup-hatch' : 'brahmaputra-150';
+  const handleQuickCategory = (cat: VehicleCategory) => {
+    const id =
+      cat === 'car'
+        ? 'kamrup-hatch'
+        : cat === 'motorcycle'
+          ? 'brahmaputra-150'
+          : cat === 'auto'
+            ? 'guwahati-auto'
+            : cat === 'bus'
+              ? 'assam-city-bus'
+              : 'kamrup-mini-truck';
     const spec = getVehicleById(id);
     handleSelectVehicle(spec.id, spec.defaultPaint);
   };
@@ -303,11 +324,12 @@ export default function App() {
         />
       )}
 
-      {/* Garage / Vehicle Selection */}
+      {/* Garage / Vehicle Showroom */}
       {overlay === 'garage' && (
         <GarageModal
           selectedVehicleId={selectedVehicleId}
           selectedPaintHex={selectedPaintHex}
+          exploredKm={hud.distanceTraveledKm}
           onSelect={handleSelectVehicle}
           onDrive={handleDriveFromGarage}
           onClose={() => setOverlay('none')}

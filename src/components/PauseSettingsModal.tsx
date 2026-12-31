@@ -135,16 +135,25 @@ export const PauseSettingsModal: React.FC<PauseSettingsModalProps> = ({
             onChange={(trafficDensity) => onUpdateSettings({ ...settings, trafficDensity })}
           />
 
-          <OptionGroup<GraphicsQuality>
-            label="Graphics Quality"
-            value={settings.graphicsQuality}
-            options={[
-              { id: 'auto', label: 'Auto' },
-              { id: 'performance', label: 'Performance' },
-              { id: 'high', label: 'High' },
-            ]}
-            onChange={(graphicsQuality) => onUpdateSettings({ ...settings, graphicsQuality })}
-          />
+          <div className="space-y-1.5">
+            <OptionGroup<GraphicsQuality>
+              label="Graphics Quality"
+              value={settings.graphicsQuality}
+              options={[
+                { id: 'auto', label: 'Auto' },
+                { id: 'low', label: 'Low' },
+                { id: 'medium', label: 'Medium' },
+                { id: 'high', label: 'High' },
+                { id: 'ultra', label: 'Ultra' },
+              ]}
+              onChange={(graphicsQuality) => onUpdateSettings({ ...settings, graphicsQuality })}
+            />
+            {settings.graphicsQuality === 'auto' && (
+              <div className="text-[11px] text-[#f3efe6]/52">
+                Adapts resolution, shadows, and reflections for your device.
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="pt-3 border-t border-white/12 flex flex-col gap-2">

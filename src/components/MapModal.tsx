@@ -26,9 +26,9 @@ export const MapModal: React.FC<MapModalProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [query, setQuery] = useState('');
   const [selectedId, setSelectedId] = useState<string>(activeRoute?.destinationId || 'last-gate');
-  const [zoom, setZoom] = useState(0.132);
-  const [panX, setPanX] = useState(180);
-  const [panZ, setPanZ] = useState(180);
+  const [zoom, setZoom] = useState(0.056);
+  const [panX, setPanX] = useState(-1100);
+  const [panZ, setPanZ] = useState(-1850);
   const draggingRef = useRef<{ active: boolean; lx: number; ly: number }>({ active: false, lx: 0, ly: 0 });
 
   const filteredLandmarks = useMemo(() => {
@@ -64,19 +64,35 @@ export const MapModal: React.FC<MapModalProps> = ({
     // Subtle lat/lon grid
     ctx.strokeStyle = 'rgba(243,239,230,0.05)';
     ctx.lineWidth = 1;
-    for (let gx = -3000; gx <= 3000; gx += 500) {
+    for (let gx = -9000; gx <= 7000; gx += 1000) {
       const sx = cx + (gx - panX) * zoom;
       ctx.beginPath();
       ctx.moveTo(sx, 0);
       ctx.lineTo(sx, h);
       ctx.stroke();
     }
-    for (let gz = -3000; gz <= 3000; gz += 500) {
+    for (let gz = -9000; gz <= 5000; gz += 1000) {
       const sy = cy + (gz - panZ) * zoom;
       ctx.beginPath();
       ctx.moveTo(0, sy);
       ctx.lineTo(w, sy);
       ctx.stroke();
+    }
+
+    // Brahmaputra river north of Bharalumukh -> Fancy Bazar -> Panbazar -> Uzan Bazar
+    if (net.data.riverBank && net.data.riverBank.length >= 2) {
+      const rb = net.data.riverBank;
+      ctx.fillStyle = 'rgba(42, 96, 122, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(cx + (rb[0][0] - 4000 - panX) * zoom, cy + (rb[0][1] - panZ) * zoom);
+      for (const [rx, rz] of rb) {
+        ctx.lineTo(cx + (rx - panX) * zoom, cy + (rz - panZ) * zoom);
+      }
+      ctx.lineTo(cx + (rb[rb.length - 1][0] + 4000 - panX) * zoom, cy + (rb[rb.length - 1][1] - panZ) * zoom);
+      ctx.lineTo(cx + (rb[rb.length - 1][0] + 4000 - panX) * zoom, 0);
+      ctx.lineTo(cx + (rb[0][0] - 4000 - panX) * zoom, 0);
+      ctx.closePath();
+      ctx.fill();
     }
 
     // Real OSM building footprints
@@ -131,22 +147,33 @@ export const MapModal: React.FC<MapModalProps> = ({
       ctx.stroke();
     }
 
-    // Landmarks with clean labels
-    ctx.font = '600 12px "DM Sans", sans-serif';
-    for (const lm of net.landmarks) {
+    // Landmarks with clean decluttered labels (selected landmark always wins priority)
+    ctx.font = '600 11px "DM Sans", sans-serif';
+    const drawnLabels: { x: number; y: number }[] = [];
+    const orderedLandmarks = [...net.landmarks].sort((a, b) =>
+      a.id === selectedLandmark.id ? -1 : b.id === selectedLandmark.id ? 1 : 0,
+    );
+    for (const lm of orderedLandmarks) {
       const sx = cx + (lm.x - panX) * zoom;
       const sy = cy + (lm.z - panZ) * zoom;
       const isSel = lm.id === selectedLandmark.id;
       ctx.fillStyle = isSel ? '#e8a33d' : '#f3efe6';
       ctx.beginPath();
-      ctx.arc(sx, sy, isSel ? 7 : 4.5, 0, Math.PI * 2);
+      ctx.arc(sx, sy, isSel ? 7 : 4, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#0e1418';
       ctx.lineWidth = 2;
       ctx.stroke();
 
-      ctx.fillStyle = isSel ? '#e8a33d' : 'rgba(243,239,230,0.88)';
-      ctx.fillText(lm.name, sx + 10, sy + 4);
+      const tooClose =
+        !isSel &&
+        zoom < 0.14 &&
+        drawnLabels.some((pt) => Math.abs(pt.x - sx) < 72 && Math.abs(pt.y - sy) < 16);
+      if (!tooClose) {
+        ctx.fillStyle = isSel ? '#e8a33d' : 'rgba(243,239,230,0.88)';
+        ctx.fillText(lm.name, sx + 9, sy + 4);
+        drawnLabels.push({ x: sx, y: sy });
+      }
     }
 
     // Player live marker
@@ -194,7 +221,7 @@ export const MapModal: React.FC<MapModalProps> = ({
               Guwahati City Map
             </h2>
             <p className="text-xs text-[#f3efe6]/60">
-              Phase 1 corridor · Real road network © OpenStreetMap contributors (ODbL)
+              Phase 2 · Real road network across Guwahati & Brahmaputra riverfront © OpenStreetMap (ODbL)
             </p>
           </div>
           <button
@@ -218,7 +245,7 @@ export const MapModal: React.FC<MapModalProps> = ({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
-                  placeholder="Search Beltola, Ganeshguri, Six Mile..."
+                  placeholder="Search Panbazar, Zoo Road, Chandmari, Beltola..."
                   aria-label="Search Guwahati locations"
                   className="w-full pl-9 pr-3 py-2 bg-black/35 border border-white/15 rounded-md text-sm text-[#f3efe6] placeholder:text-[#f3efe6]/40 focus:outline-none focus:border-[#e8a33d]"
                 />

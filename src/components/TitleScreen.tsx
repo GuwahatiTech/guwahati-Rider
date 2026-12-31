@@ -1,6 +1,6 @@
 import React from 'react';
-import { Car, Compass, Map as MapIcon, Play, Settings, Bike } from 'lucide-react';
-import type { VehicleSpec } from '../game/types';
+import { Bike, Bus, Car, Compass, Map as MapIcon, Play, Settings, Truck } from 'lucide-react';
+import type { VehicleCategory, VehicleSpec } from '../game/types';
 
 interface TitleScreenProps {
   selectedVehicle: VehicleSpec;
@@ -9,7 +9,7 @@ interface TitleScreenProps {
   onOpenGarage: () => void;
   onOpenMap: () => void;
   onOpenSettings: () => void;
-  onQuickSelectCategory: (cat: 'car' | 'motorcycle') => void;
+  onQuickSelectCategory: (cat: VehicleCategory) => void;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -101,11 +101,11 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           <div className="text-xs text-[#f3efe6]/60 mb-2">
             Selected vehicle · <span className="text-[#f3efe6] font-medium">{selectedVehicle.name}</span>
           </div>
-          <div className="inline-flex items-center gap-1 p-1 bg-[#12181d]/90 border border-white/15 rounded-md">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 bg-[#12181d]/90 border border-white/15 rounded-md max-w-full">
             <button
               type="button"
               onClick={() => onQuickSelectCategory('car')}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 selectedVehicle.category === 'car'
                   ? 'bg-[#e8a33d] text-[#101417]'
                   : 'text-[#f3efe6]/75 hover:text-[#f3efe6]'
@@ -117,14 +117,49 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             <button
               type="button"
               onClick={() => onQuickSelectCategory('motorcycle')}
-              className={`inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                 selectedVehicle.category === 'motorcycle'
                   ? 'bg-[#e8a33d] text-[#101417]'
                   : 'text-[#f3efe6]/75 hover:text-[#f3efe6]'
               }`}
             >
               <Bike className="w-4 h-4" />
-              <span>Motorcycle</span>
+              <span>Bike</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onQuickSelectCategory('auto')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                selectedVehicle.category === 'auto'
+                  ? 'bg-[#e8a33d] text-[#101417]'
+                  : 'text-[#f3efe6]/75 hover:text-[#f3efe6]'
+              }`}
+            >
+              <span>Auto</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onQuickSelectCategory('bus')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                selectedVehicle.category === 'bus'
+                  ? 'bg-[#e8a33d] text-[#101417]'
+                  : 'text-[#f3efe6]/75 hover:text-[#f3efe6]'
+              }`}
+            >
+              <Bus className="w-4 h-4" />
+              <span>Bus</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onQuickSelectCategory('truck')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                selectedVehicle.category === 'truck'
+                  ? 'bg-[#e8a33d] text-[#101417]'
+                  : 'text-[#f3efe6]/75 hover:text-[#f3efe6]'
+              }`}
+            >
+              <Truck className="w-4 h-4" />
+              <span>Truck</span>
             </button>
           </div>
         </div>
@@ -175,7 +210,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           WASD / Arrows Drive · Space Handbrake · C Camera · L Lights · Q/E Indicators · H Horn · M Map · Esc Pause
         </div>
         <div className="text-[#f3efe6]/50">
-          Road data © OpenStreetMap contributors (ODbL) · Phase 1 Corridor
+          Road data © OpenStreetMap contributors (ODbL) · Phase 2 · Guwahati City
         </div>
       </div>
     </div>
